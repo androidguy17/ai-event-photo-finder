@@ -1,0 +1,579 @@
+"""FastAPI application entry point for AI Event Photo Finder."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import tempfile
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.auth import (
+    clear_admin_cookie,
+    create_session_token,
+    get_active_settings,
+    is_admin_authenticated,
+    require_admin,
+    set_admin_cookie,
+    verify_admin_secret,
+)
+from app.config import Settings, settings as default_settings
+from app.database import Database
+from app.face_engine import FaceEngine
+from app.indexer import PhotoIndexer, ProgressBroker
+from app.ingestion.onedrive_graph import (
+    build_msal_auth_url,
+    exchange_msal_code,
+    get_msal_status,
+)
+from app.ingestion.playwright_auth import (
+    PlaywrightBrowserManager,
+    normalize_storage_state,
+)
+from app.matcher import NoFaceFoundError, SelfieMatcher
+from app.models import (
+    BrowserActionRequest,
+    BrowserSaveRequest,
+    BrowserStartRequest,
+    DownloadSelectedRequest,
+    EventCreateRequest,
+    EventUpdateRequest,
+    LoginRequest,
+    SessionImportRequest,
+    StartIndexRequest,
+)
+from app.zip_streamer import ZipStreamer, sanitize_zip_filename
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+def create_app(
+    cfg: Settings | None = None,
+    face_engine: FaceEngine | None = None,
+    zip_streamer: ZipStreamer | None = None,
+) -> FastAPI:
+    app_cfg = cfg or default_settings
+    db = Database(app_cfg.db_path, app_cfg.session_secret)
+    engine = face_engine or FaceEngine(app_cfg)
+    broker = ProgressBroker()
+    indexer = PhotoIndexer(db, engine, app_cfg, broker=broker)
+    matcher = SelfieMatcher(db, engine)
+    streamer = zip_streamer or ZipStreamer(db, app_cfg)
+    browser_mgr = PlaywrightBrowserManager(app_cfg)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if app_cfg.face_engine_preload:
+            try:
+                engine.load()
+            except Exception as exc:
+                logger.warning("Preloading face engine failed (will retry lazily): %s", exc)
+        yield
+        await browser_mgr.close()
+
+    app = FastAPI(
+        title=app_cfg.app_name,
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+    app.state.settings = app_cfg
+    app.state.db = db
+    app.state.face_engine = engine
+    app.state.indexer = indexer
+    app.state.matcher = matcher
+    app.state.zip_streamer = streamer
+    app.state.browser_mgr = browser_mgr
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=app_cfg.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # ------------------------------------------------------------------
+    # Health & System Status
+    # ------------------------------------------------------------------
+    @app.get("/api/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "app": app_cfg.app_name,
+            "face_engine": engine.get_status(),
+            "msal": get_msal_status(app_cfg),
+        }
+
+    # ------------------------------------------------------------------
+    # Admin Auth
+    # ------------------------------------------------------------------
+    @app.post("/api/admin/login")
+    async def admin_login(body: LoginRequest, response: Response) -> dict[str, Any]:
+        if not verify_admin_secret(body.password, app_cfg):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid admin password or token.",
+            )
+        token = create_session_token(app_cfg)
+        set_admin_cookie(response, token, app_cfg)
+        return {"authenticated": True, "token": token}
+
+    @app.post("/api/admin/logout")
+    async def admin_logout(response: Response) -> dict[str, Any]:
+        clear_admin_cookie(response)
+        return {"authenticated": False}
+
+    @app.get("/api/admin/me")
+    async def admin_me(request: Request) -> dict[str, Any]:
+        return {
+            "authenticated": is_admin_authenticated(request, app_cfg),
+            "msal": get_msal_status(app_cfg),
+            "face_engine": engine.get_status(),
+            "browser": browser_mgr.status(),
+        }
+
+    # ------------------------------------------------------------------
+    # Public Attendee Endpoints
+    # ------------------------------------------------------------------
+    @app.get("/api/events")
+    async def list_public_events() -> dict[str, Any]:
+        return {"events": db.list_events(public_only=True)}
+
+    @app.get("/api/events/{slug}")
+    async def get_public_event(slug: str) -> dict[str, Any]:
+        event = db.get_event_by_slug(slug)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        return {
+            "slug": event["slug"],
+            "title": event["title"],
+            "description": event["description"],
+            "event_date": event["event_date"],
+            "photo_count": event["photo_count"],
+            "face_count": event["face_count"],
+            "default_threshold": app_cfg.default_match_threshold,
+        }
+
+    @app.get("/api/events/{slug}/photos/{photo_id}/thumb")
+    async def get_photo_thumbnail(slug: str, photo_id: int) -> Response:
+        thumb = db.get_photo_thumbnail(slug, photo_id)
+        if thumb is None:
+            raise HTTPException(status_code=404, detail="Thumbnail not found.")
+        return Response(
+            content=thumb,
+            media_type="image/webp",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.post("/api/events/{slug}/search")
+    async def search_event_by_selfie(
+        slug: str,
+        selfie: UploadFile = File(...),
+        threshold: float = Form(default=0.45),
+    ) -> dict[str, Any]:
+        event = db.get_event_by_slug(slug)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+
+        threshold = max(0.15, min(0.95, float(threshold)))
+        max_bytes = app_cfg.max_selfie_upload_mb * 1024 * 1024
+        raw_bytes: bytes | None = None
+        try:
+            # Read strictly into RAM; never write selfie to disk.
+            raw_bytes = await selfie.read(max_bytes + 1)
+            if len(raw_bytes) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Selfie exceeds {app_cfg.max_selfie_upload_mb} MB limit.",
+                )
+            if not raw_bytes:
+                raise HTTPException(status_code=400, detail="Empty selfie file.")
+
+            result = matcher.match_selfie_bytes(
+                event_id=int(event["id"]),
+                event_slug=event["slug"],
+                selfie_bytes=raw_bytes,
+                threshold=threshold,
+            )
+            return result
+        except NoFaceFoundError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            raw_bytes = None
+            await selfie.close()
+
+    @app.post("/api/events/{slug}/download")
+    async def download_selected_photos(
+        slug: str,
+        body: DownloadSelectedRequest,
+    ) -> StreamingResponse:
+        event = db.get_event_by_slug(slug)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+
+        unique_ids = list(dict.fromkeys(int(pid) for pid in body.photo_ids))
+        photos = db.get_photos_for_download(int(event["id"]), unique_ids)
+        if not photos:
+            raise HTTPException(
+                status_code=404,
+                detail="None of the requested photos are available for download.",
+            )
+
+        zip_filename = sanitize_zip_filename(f"{event['slug']}-photos.zip", "event-photos.zip")
+        return StreamingResponse(
+            streamer.stream_photos_zip(event=event, photos=photos),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{zip_filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    # ------------------------------------------------------------------
+    # Admin Event Management
+    # ------------------------------------------------------------------
+    @app.get("/api/admin/events", dependencies=[Depends(require_admin)])
+    async def admin_list_events() -> dict[str, Any]:
+        events = db.list_events(public_only=False)
+        for ev in events:
+            ev["latest_job"] = db.get_latest_job(int(ev["id"]))
+        return {"events": events}
+
+    @app.post("/api/admin/events", dependencies=[Depends(require_admin)], status_code=201)
+    async def admin_create_event(body: EventCreateRequest) -> dict[str, Any]:
+        try:
+            event = db.create_event(
+                slug=body.slug,
+                title=body.title,
+                description=body.description,
+                event_date=body.event_date,
+                ingestion_mode=body.ingestion_mode,
+                source_config=body.source_config,
+                min_confidence=body.min_confidence,
+            )
+            return event
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail=f"An event with slug '{body.slug}' already exists.",
+            ) from exc
+
+    @app.put("/api/admin/events/{event_id}", dependencies=[Depends(require_admin)])
+    async def admin_update_event(event_id: int, body: EventUpdateRequest) -> dict[str, Any]:
+        updated = db.update_event(event_id, body.model_dump(exclude_none=True))
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        return updated
+
+    @app.delete("/api/admin/events/{event_id}", dependencies=[Depends(require_admin)])
+    async def admin_delete_event(event_id: int) -> dict[str, Any]:
+        deleted = db.delete_event(event_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        return {"deleted": True, "id": event_id}
+
+    @app.post("/api/admin/events/{event_id}/clear-index", dependencies=[Depends(require_admin)])
+    async def admin_clear_event_index(event_id: int) -> dict[str, Any]:
+        event = db.get_event_by_id(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        db.clear_event_index(event_id)
+        return {"cleared": True, "event_id": event_id}
+
+    @app.get("/api/admin/events/{event_id}/photos", dependencies=[Depends(require_admin)])
+    async def admin_list_event_photos(
+        event_id: int,
+        limit: int = Query(default=60, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, Any]:
+        event = db.get_event_by_id(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        return {
+            "photos": db.list_event_photos(event_id, limit=limit, offset=offset),
+            "event_slug": event["slug"],
+        }
+
+    # ------------------------------------------------------------------
+    # Admin Indexing & Live SSE Progress
+    # ------------------------------------------------------------------
+    @app.post("/api/admin/events/{event_id}/index", dependencies=[Depends(require_admin)])
+    async def admin_start_index(event_id: int, body: StartIndexRequest) -> dict[str, Any]:
+        event = db.get_event_by_id(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+
+        # Persist updated folder_url/session_id if admin provided overrides.
+        src_cfg = dict(event.get("source_config") or {})
+        cfg_changed = False
+        if body.source_url is not None and body.source_url.strip():
+            key = "zip_url" if event["ingestion_mode"] == "zip_source" else "folder_url"
+            src_cfg[key] = body.source_url.strip()
+            cfg_changed = True
+        if body.session_id is not None:
+            src_cfg["session_id"] = body.session_id
+            cfg_changed = True
+        if cfg_changed:
+            event = db.update_event(event_id, {"source_config": src_cfg}) or event
+
+        job = indexer.start_event_index_job(
+            event=event,
+            resume=body.resume,
+            min_confidence=body.min_confidence,
+            source_url_override=body.source_url,
+            session_id_override=body.session_id,
+            msal_access_token=body.msal_access_token,
+            max_items=body.max_items,
+        )
+        return {"job": job}
+
+    @app.post("/api/admin/events/{event_id}/index-zip", dependencies=[Depends(require_admin)])
+    async def admin_start_zip_upload_index(
+        event_id: int,
+        file: UploadFile = File(...),
+        resume: bool = Form(default=True),
+        min_confidence: float = Form(default=0.5),
+        keep_for_download: bool = Form(default=False),
+    ) -> dict[str, Any]:
+        event = db.get_event_by_id(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+
+        # Stream uploaded zip to temp location (or persistent cache dir only if explicitly opted in).
+        if keep_for_download:
+            zip_dir = app_cfg.data_dir / "ephemeral_zips"
+            zip_dir.mkdir(parents=True, exist_ok=True)
+            dest = zip_dir / f"event_{event_id}_{sanitize_zip_filename(file.filename or 'upload.zip', 'upload.zip')}"
+        else:
+            fd, tmp_name = tempfile.mkstemp(prefix="epf_upload_", suffix=".zip")
+            import os
+
+            os.close(fd)
+            dest = Path(tmp_name)
+
+        max_bytes = app_cfg.max_zip_upload_mb * 1024 * 1024
+        written = 0
+        try:
+            with dest.open("wb") as out:
+                while chunk := await file.read(1024 * 1024):
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"ZIP upload exceeds {app_cfg.max_zip_upload_mb} MB limit.",
+                        )
+                    out.write(chunk)
+        except Exception:
+            dest.unlink(missing_ok=True)
+            raise
+        finally:
+            await file.close()
+
+        job = indexer.start_event_index_job(
+            event=event,
+            resume=resume,
+            min_confidence=min_confidence,
+            local_zip_path=dest,
+            cleanup_local_zip=not keep_for_download,
+        )
+        return {"job": job}
+
+    @app.get("/api/admin/events/{event_id}/jobs", dependencies=[Depends(require_admin)])
+    async def admin_list_jobs(event_id: int) -> dict[str, Any]:
+        return {"jobs": db.list_jobs(event_id)}
+
+    @app.get("/api/admin/events/{event_id}/jobs/{job_id}/stream", dependencies=[Depends(require_admin)])
+    async def admin_stream_job(event_id: int, job_id: int) -> StreamingResponse:
+        job = db.get_job(job_id)
+        if job is None or int(job["event_id"]) != event_id:
+            raise HTTPException(status_code=404, detail="Job not found.")
+
+        async def _sse_gen():
+            import json
+
+            yield f"data: {json.dumps(job)}\n\n"
+            if job["status"] in {"completed", "failed", "cancelled"}:
+                return
+            async for chunk in broker.subscribe(job_id):
+                yield chunk
+
+        return StreamingResponse(
+            _sse_gen(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @app.post("/api/admin/events/{event_id}/jobs/{job_id}/cancel", dependencies=[Depends(require_admin)])
+    async def admin_cancel_job(event_id: int, job_id: int) -> dict[str, Any]:
+        job = db.get_job(job_id)
+        if job is None or int(job["event_id"]) != event_id:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        indexer.cancel_job(job_id)
+        return {"cancelling": True, "job_id": job_id}
+
+    # ------------------------------------------------------------------
+    # Admin MSAL OAuth Helpers (optional when tenant allows consent)
+    # ------------------------------------------------------------------
+    @app.get("/api/admin/msal/auth-url", dependencies=[Depends(require_admin)])
+    async def admin_msal_auth_url() -> dict[str, Any]:
+        try:
+            return {"auth_url": build_msal_auth_url(app_cfg)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/admin/msal/callback")
+    async def admin_msal_callback(code: str = Query(...)) -> JSONResponse:
+        try:
+            token_result = exchange_msal_code(code, app_cfg)
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "access_token": token_result["access_token"],
+                    "expires_in": token_result.get("expires_in", 3600),
+                    "note": "Copy this delegated access token into the Event Indexing panel.",
+                }
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # ------------------------------------------------------------------
+    # Admin Cloud-Hosted Playwright Browser Sign-In & Cookie Handoff
+    # ------------------------------------------------------------------
+    @app.get("/api/admin/sessions", dependencies=[Depends(require_admin)])
+    async def admin_list_sessions() -> dict[str, Any]:
+        return {"sessions": db.list_browser_sessions()}
+
+    @app.post("/api/admin/sessions/import", dependencies=[Depends(require_admin)], status_code=201)
+    async def admin_import_session(body: SessionImportRequest) -> dict[str, Any]:
+        try:
+            normalized = normalize_storage_state(body.storage_state_json)
+        except (ValueError, Exception) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        session = db.save_browser_session(
+            label=body.label,
+            storage_state=normalized,
+            provider="microsoft",
+            account_hint=body.account_hint,
+        )
+        return {"session": session}
+
+    @app.delete("/api/admin/sessions/{session_id}", dependencies=[Depends(require_admin)])
+    async def admin_delete_session(session_id: int) -> dict[str, Any]:
+        if not db.delete_browser_session(session_id):
+            raise HTTPException(status_code=404, detail="Session not found.")
+        return {"deleted": True, "id": session_id}
+
+    @app.get("/api/admin/browser/status", dependencies=[Depends(require_admin)])
+    async def admin_browser_status() -> dict[str, Any]:
+        return browser_mgr.status()
+
+    @app.post("/api/admin/browser/start", dependencies=[Depends(require_admin)])
+    async def admin_browser_start(body: BrowserStartRequest) -> dict[str, Any]:
+        try:
+            return await browser_mgr.start(url=body.url, label=body.label)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Could not launch Chromium browser: {exc}",
+            ) from exc
+
+    @app.get("/api/admin/browser/screenshot", dependencies=[Depends(require_admin)])
+    async def admin_browser_screenshot() -> Response:
+        try:
+            jpeg = await browser_mgr.screenshot()
+            return Response(
+                content=jpeg,
+                media_type="image/jpeg",
+                headers={"Cache-Control": "no-store"},
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/admin/browser/action", dependencies=[Depends(require_admin)])
+    async def admin_browser_action(body: BrowserActionRequest) -> dict[str, Any]:
+        try:
+            return await browser_mgr.perform_action(
+                action=body.action,
+                x=body.x,
+                y=body.y,
+                text=body.text,
+                key=body.key,
+                delta_y=body.delta_y,
+                url=body.url,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/admin/browser/save", dependencies=[Depends(require_admin)])
+    async def admin_browser_save(body: BrowserSaveRequest) -> dict[str, Any]:
+        try:
+            state = await browser_mgr.capture_storage_state()
+            session = db.save_browser_session(
+                label=body.label,
+                storage_state=state,
+                provider="microsoft",
+                account_hint=body.account_hint,
+            )
+            await browser_mgr.close()
+            return {"session": session}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/admin/browser/close", dependencies=[Depends(require_admin)])
+    async def admin_browser_close() -> dict[str, Any]:
+        await browser_mgr.close()
+        return {"active": False}
+
+    # ------------------------------------------------------------------
+    # Static Frontend Serving (SPA fallback for /admin, /e/<slug>, /)
+    # ------------------------------------------------------------------
+    dist_dir = app_cfg.frontend_dist
+    if dist_dir.exists() and (dist_dir / "index.html").exists():
+        assets_dir = dist_dir / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}")
+        async def serve_spa(full_path: str) -> Response:
+            if full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="API route not found.")
+            candidate = (dist_dir / full_path).resolve()
+            if (
+                full_path
+                and str(candidate).startswith(str(dist_dir.resolve()))
+                and candidate.is_file()
+            ):
+                return FileResponse(str(candidate))
+            return FileResponse(str(dist_dir / "index.html"))
+
+    return app
+
+
+app = create_app()

@@ -1,0 +1,51 @@
+# Google Cloud Build -> Cloud Run deployment pipeline
+steps:
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      [
+        "build",
+        "-t",
+        "gcr.io/$PROJECT_ID/ai-event-photo-finder:$COMMIT_SHA",
+        "--build-arg",
+        "USE_GPU=${_USE_GPU}",
+        ".",
+      ]
+
+  - name: "gcr.io/cloud-builders/docker"
+    args: ["push", "gcr.io/$PROJECT_ID/ai-event-photo-finder:$COMMIT_SHA"]
+
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    entrypoint: gcloud
+    args:
+      [
+        "run",
+        "deploy",
+        "${_SERVICE_NAME}",
+        "--image",
+        "gcr.io/$PROJECT_ID/ai-event-photo-finder:$COMMIT_SHA",
+        "--region",
+        "${_REGION}",
+        "--platform",
+        "managed",
+        "--allow-unauthenticated",
+        "--memory",
+        "4Gi",
+        "--cpu",
+        "2",
+        "--timeout",
+        "900",
+        "--port",
+        "7860",
+        "--set-env-vars",
+        "COOKIE_SECURE=true,FACE_ENGINE_PRELOAD=false",
+        "--set-secrets",
+        "ADMIN_PASSWORD=epf-admin-password:latest,SESSION_SECRET=epf-session-secret:latest",
+      ]
+
+substitutions:
+  _SERVICE_NAME: ai-event-photo-finder
+  _REGION: asia-south1
+  _USE_GPU: "false"
+
+images:
+  - "gcr.io/$PROJECT_ID/ai-event-photo-finder:$COMMIT_SHA"

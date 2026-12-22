@@ -1,0 +1,82 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    background-color: #faf9f7;
+    color: #18181b;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-image: radial-gradient(
+      ellipse 80% 50% at 50% -10%,
+      rgba(15, 118, 110, 0.055),
+      transparent 70%
+    );
+  }
+
+  h1,
+  h2 {
+    letter-spacing: -0.025em;
+  }
+}
+
+/* Custom subtle range slider */
+input[type="range"].epf-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: #e6e2da;
+  outline: none;
+}
+
+input[type="range"].epf-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #0f766e;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(24, 24, 27, 0.22);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+input[type="range"].epf-slider::-webkit-slider-thumb:active {
+  transform: scale(1.1);
+}
+
+input[type="range"].epf-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #0f766e;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(24, 24, 27, 0.22);
+  cursor: pointer;
+}
+
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeSlideIn 0.28s ease-out both;
+}
+
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}

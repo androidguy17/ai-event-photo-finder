@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: ai-event-photo-finder
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    plan: standard
+    envVars:
+      - key: PORT
+        value: "7860"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: FACE_ENGINE_PRELOAD
+        value: "false"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ADMIN_PASSWORD
+        sync: false

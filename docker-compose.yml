@@ -1,0 +1,33 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        USE_GPU: "${USE_GPU:-false}"
+    container_name: ai-event-photo-finder
+    restart: unless-stopped
+    ports:
+      - "${PORT:-7860}:7860"
+    environment:
+      PORT: "7860"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-change-me-strong-password}"
+      ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      DATA_DIR: "/app/data"
+      INSIGHTFACE_MODEL: "${INSIGHTFACE_MODEL:-buffalo_l}"
+      INSIGHTFACE_HOME: "/app/data/insightface"
+      FACE_ENGINE_PRELOAD: "${FACE_ENGINE_PRELOAD:-false}"
+      DEFAULT_MIN_CONFIDENCE: "${DEFAULT_MIN_CONFIDENCE:-0.5}"
+      DEFAULT_MATCH_THRESHOLD: "${DEFAULT_MATCH_THRESHOLD:-0.45}"
+      MSAL_CLIENT_ID: "${MSAL_CLIENT_ID:-}"
+      MSAL_TENANT_ID: "${MSAL_TENANT_ID:-common}"
+      MSAL_CLIENT_SECRET: "${MSAL_CLIENT_SECRET:-}"
+      MSAL_REDIRECT_URI: "${MSAL_REDIRECT_URI:-}"
+    volumes:
+      - epf_data:/app/data
+    shm_size: "1gb"
+
+volumes:
+  epf_data:

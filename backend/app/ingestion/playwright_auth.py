@@ -206,21 +206,25 @@ def _extract_server_relative_folder(current_url: str) -> tuple[str, str] | None:
     parsed = urlparse(current_url)
     if "sharepoint.com" not in parsed.netloc.lower():
         return None
-    # SharePoint often stores the open folder path in the ?id= query param.
     from urllib.parse import parse_qs
 
     qs = parse_qs(parsed.query)
-    folder_id = qs.get("id", [None])[0]
-    path = parsed.path
-    # Extract site prefix (e.g., /sites/EventPhotos or /personal/user_domain_com)
-    parts = [p for p in path.split("/") if p]
+    folder_id = unquote(qs.get("id", [""])[0])
+    # Derive owning site prefix from the folder path (not the viewer's redirected /personal/<viewer>/ path).
     site_prefix = ""
-    if len(parts) >= 2 and parts[0].lower() in {"sites", "teams", "personal"}:
-        site_prefix = f"/{parts[0]}/{parts[1]}"
+    rel_parts = [p for p in folder_id.split("/") if p]
+    if len(rel_parts) >= 2 and rel_parts[0].lower() in {"sites", "teams", "personal"}:
+        site_prefix = f"/{rel_parts[0]}/{rel_parts[1]}"
+    elif qs.get("listurl"):
+        list_parts = [p for p in urlparse(unquote(qs["listurl"][0])).path.split("/") if p]
+        if len(list_parts) >= 2 and list_parts[0].lower() in {"sites", "teams", "personal"}:
+            site_prefix = f"/{list_parts[0]}/{list_parts[1]}"
+    if not site_prefix:
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) >= 2 and parts[0].lower() in {"sites", "teams", "personal"}:
+            site_prefix = f"/{parts[0]}/{parts[1]}"
     site_url = f"{parsed.scheme}://{parsed.netloc}{site_prefix}"
-    if folder_id:
-        return site_url, unquote(folder_id)
-    return site_url, ""
+    return site_url, folder_id
 
 
 async def enumerate_sharepoint_folder_with_session(
@@ -272,7 +276,7 @@ async def enumerate_sharepoint_folder_with_session(
                     if current_rel in visited_dirs:
                         continue
                     visited_dirs.add(current_rel)
-                    encoded_rel = quote(current_rel, safe="/")
+                    encoded_rel = quote(current_rel.replace("'", "''"), safe="/")
                     api_url = (
                         f"{site_url}/_api/web/GetFolderByServerRelativePath(decodedurl='{encoded_rel}')"
                         f"?$expand=Files,Folders"
@@ -309,7 +313,7 @@ async def enumerate_sharepoint_folder_with_session(
                         seen_keys.add(key)
                         dl_url = (
                             f"{site_url}/_api/web/GetFileByServerRelativePath("
-                            f"decodedurl='{quote(rel, safe='/')}')/$value"
+                            f"decodedurl='{quote(rel.replace(chr(39), chr(39)*2), safe='/')}')/$value"
                         )
                         open_url = f"{origin}{quote(rel, safe='/')}"
                         candidates.append(

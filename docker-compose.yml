@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
       args:
         USE_GPU: "${USE_GPU:-false}"
+        INSTALL_PLAYWRIGHT: "${INSTALL_PLAYWRIGHT:-true}"
     container_name: ai-event-photo-finder
     restart: unless-stopped
     ports:
@@ -16,6 +17,8 @@ services:
       SESSION_SECRET: "${SESSION_SECRET:-}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       DATA_DIR: "/app/data"
+      SEARCH_ONLY_MODE: "${SEARCH_ONLY_MODE:-false}"
+      MAX_BUNDLE_UPLOAD_MB: "${MAX_BUNDLE_UPLOAD_MB:-512}"
       INSIGHTFACE_MODEL: "${INSIGHTFACE_MODEL:-buffalo_l}"
       INSIGHTFACE_HOME: "/app/data/insightface"
       FACE_DET_SIZE: "${FACE_DET_SIZE:-960}"

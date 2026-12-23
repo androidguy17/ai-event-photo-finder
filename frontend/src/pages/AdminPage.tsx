@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, KeyRound, Loader2, LogOut, Plus } from "lucide-react";
+import { ChevronDown, KeyRound, Loader2, LogOut, Plus, Upload } from "lucide-react";
 import { toast } from "sonner";
 import {
   adminCancelJob,
@@ -7,7 +7,9 @@ import {
   adminCreateEvent,
   adminDeleteEvent,
   adminDeleteSession,
+  adminExportEventBundle,
   adminGetMsalAuthUrl,
+  adminImportEventBundle,
   adminListEvents,
   adminListSessions,
   adminLogin,
@@ -39,6 +41,7 @@ import { AdminLogin } from "./admin/AdminLogin";
 import { CreateEventDialog } from "./admin/CreateEventDialog";
 import { EventSidebar } from "./admin/EventSidebar";
 import { EventWorkspace } from "./admin/EventWorkspace";
+import { ImportEventDialog } from "./admin/ImportEventDialog";
 
 interface AdminPageProps {
   onNavigate: (to: string) => void;
@@ -57,6 +60,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
   const [copiedSlug, setCopiedSlug] = useState("");
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [exportingBundle, setExportingBundle] = useState(false);
 
   // Per-event indexing controls
   const [sourceUrlInput, setSourceUrlInput] = useState("");
@@ -387,6 +392,37 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
     }
   };
 
+  const handleExportBundle = async () => {
+    if (!selectedEvent) return;
+    setExportingBundle(true);
+    try {
+      const filename = await adminExportEventBundle(selectedEvent.id, selectedEvent.slug);
+      toast.success(`Exported ${filename} (cookie-free).`);
+    } catch (err: any) {
+      toast.error(err.message || "Could not export event bundle.");
+    } finally {
+      setExportingBundle(false);
+    }
+  };
+
+  const handleImportEvent = async (payload: {
+    file: File;
+    slugOverride: string;
+    replaceExisting: boolean;
+  }) => {
+    try {
+      const imported = await adminImportEventBundle(payload);
+      await refreshData();
+      setSelectedEventId(imported.id);
+      toast.success(
+        `Imported "/e/${imported.slug}" (${imported.photo_count} photos, ${imported.face_count} faces).`
+      );
+    } catch (err: any) {
+      toast.error(err.message || "Could not import event bundle.");
+      throw err;
+    }
+  };
+
   if (authLoading) {
     return (
       <div className="min-h-dvh flex items-center justify-center">
@@ -426,6 +462,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
             </button>
             <Badge variant="outline" className="hidden md:inline-flex">
               {me.face_engine.model} · {me.face_engine.device.toUpperCase()}
+              {me.search_only_mode ? " · Search-only" : ""}
             </Badge>
           </div>
 
@@ -489,6 +526,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
                   setMobileDrawerOpen(false);
                   setCreateDialogOpen(true);
                 }}
+                onOpenImport={() => {
+                  setMobileDrawerOpen(false);
+                  setImportDialogOpen(true);
+                }}
                 onConnectSession={() => {
                   setMobileDrawerOpen(false);
                   setBrowserModalOpen(true);
@@ -519,6 +560,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
               activeJobs={activeJobs}
               onSelectEvent={setSelectedEventId}
               onOpenCreate={() => setCreateDialogOpen(true)}
+              onOpenImport={() => setImportDialogOpen(true)}
               onConnectSession={() => setBrowserModalOpen(true)}
               onDeleteSession={handleDeleteSession}
             />
@@ -541,6 +583,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
                 keepZipForDownload={keepZipForDownload}
                 zipFile={zipFile}
                 startingJob={startingJob}
+                exportingBundle={exportingBundle}
                 onCopyShareLink={handleCopyShareLink}
                 onSwitchMode={handleSwitchMode}
                 onSourceUrlChange={setSourceUrlInput}
@@ -563,25 +606,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
                     .then(() => toast.success("Stats refreshed."))
                     .catch(() => toast.error("Failed to refresh stats."));
                 }}
+                onExportBundle={handleExportBundle}
                 onClearIndex={handleClearIndex}
                 onDeleteEvent={handleDeleteEvent}
               />
             ) : (
               <div className="rounded-2xl border border-dashed border-stoneborder bg-surface p-10 text-center space-y-4">
                 <p className="font-serif text-2xl font-medium text-ink">
-                  Create an event to get started
+                  Create or import an event
                 </p>
                 <p className="mx-auto max-w-md text-sm leading-relaxed text-muted">
                   Each event gets its own mobile-friendly link (like{" "}
                   <code className="rounded bg-secondary px-1.5 py-0.5 text-xs">
                     /e/convocation-2026
                   </code>
-                  ) ready to share on WhatsApp.
+                  ) ready to share on WhatsApp. Already indexed on your Mac? Import its{" "}
+                  <code className="rounded bg-secondary px-1.5 py-0.5 text-xs">.framefind.zip</code>{" "}
+                  bundle directly.
                 </p>
-                <Button type="button" size="lg" onClick={() => setCreateDialogOpen(true)}>
-                  <Plus className="h-4 w-4" />
-                  Create First Event
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <Button type="button" size="lg" onClick={() => setCreateDialogOpen(true)}>
+                    <Plus className="h-4 w-4" />
+                    Create First Event
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    onClick={() => setImportDialogOpen(true)}
+                  >
+                    <Upload className="h-4 w-4" />
+                    Import Bundle
+                  </Button>
+                </div>
               </div>
             )}
           </div>
@@ -592,6 +649,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
         open={createDialogOpen}
         onOpenChange={setCreateDialogOpen}
         onCreate={handleCreateEvent}
+      />
+
+      <ImportEventDialog
+        open={importDialogOpen}
+        serverModel={me.face_engine.model}
+        onOpenChange={setImportDialogOpen}
+        onImport={handleImportEvent}
       />
 
       <LiveBrowserModal

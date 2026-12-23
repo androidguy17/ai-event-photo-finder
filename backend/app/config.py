@@ -98,8 +98,14 @@ class Settings:
     max_zip_upload_mb: int = field(
         default_factory=lambda: int(os.getenv("MAX_ZIP_UPLOAD_MB", "1024"))
     )
+    max_bundle_upload_mb: int = field(
+        default_factory=lambda: int(os.getenv("MAX_BUNDLE_UPLOAD_MB", "512"))
+    )
     max_selfie_upload_mb: int = field(
         default_factory=lambda: int(os.getenv("MAX_SELFIE_UPLOAD_MB", "15"))
+    )
+    search_only_mode: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("SEARCH_ONLY_MODE"), default=False)
     )
     http_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("HTTP_TIMEOUT_SECONDS", "60"))

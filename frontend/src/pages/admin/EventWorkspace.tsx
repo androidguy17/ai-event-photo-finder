@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, Copy, ExternalLink, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import type { AdminEvent, AdminMeResponse, BrowserSession, IndexJob, IngestionMode } from "../../api";
 import { ProgressPanel } from "../../components/ProgressPanel";
 import {
@@ -30,6 +30,7 @@ interface EventWorkspaceProps {
   keepZipForDownload: boolean;
   zipFile: File | null;
   startingJob: boolean;
+  exportingBundle: boolean;
   onCopyShareLink: (slug: string) => void;
   onSwitchMode: (mode: IngestionMode) => void;
   onSourceUrlChange: (value: string) => void;
@@ -44,6 +45,7 @@ interface EventWorkspaceProps {
   onStartIndex: () => void;
   onCancelJob: (jobId: number) => void;
   onRefresh: () => void;
+  onExportBundle: () => void;
   onClearIndex: () => Promise<void>;
   onDeleteEvent: () => Promise<void>;
 }
@@ -62,6 +64,7 @@ export const EventWorkspace: React.FC<EventWorkspaceProps> = ({
   keepZipForDownload,
   zipFile,
   startingJob,
+  exportingBundle,
   onCopyShareLink,
   onSwitchMode,
   onSourceUrlChange,
@@ -76,6 +79,7 @@ export const EventWorkspace: React.FC<EventWorkspaceProps> = ({
   onStartIndex,
   onCancelJob,
   onRefresh,
+  onExportBundle,
   onClearIndex,
   onDeleteEvent,
 }) => {
@@ -164,10 +168,36 @@ export const EventWorkspace: React.FC<EventWorkspaceProps> = ({
 
       {/* Maintenance Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stoneborder pt-4">
-        <Button type="button" variant="ghost" size="sm" onClick={onRefresh}>
-          <RefreshCw className="h-3.5 w-3.5" />
-          Refresh stats
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="ghost" size="sm" onClick={onRefresh}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh stats
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={event.photo_count === 0 || exportingBundle}
+            title={
+              event.photo_count === 0
+                ? "Index at least one photo before exporting"
+                : "Download cookie-free event bundle for cloud upload"
+            }
+            onClick={onExportBundle}
+          >
+            {exportingBundle ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Exporting…
+              </>
+            ) : (
+              <>
+                <Download className="h-3.5 w-3.5" />
+                Export Bundle
+              </>
+            )}
+          </Button>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button

@@ -105,6 +105,7 @@ export interface BrowserSession {
 
 export interface AdminMeResponse {
   authenticated: boolean;
+  search_only_mode?: boolean;
   msal: {
     configured: boolean;
     tenant_id: string;
@@ -324,6 +325,54 @@ export async function adminClearEventIndex(eventId: number): Promise<void> {
       credentials: "include",
     })
   );
+}
+
+export async function adminExportEventBundle(eventId: number, slug: string): Promise<string> {
+  const resp = await fetch(`/api/admin/events/${eventId}/export`, {
+    credentials: "include",
+  });
+  if (!resp.ok) {
+    let msg = `Export failed (${resp.status})`;
+    try {
+      const data = await resp.json();
+      if (data?.detail) msg = data.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  const filename = `${slug}.framefind.zip`;
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return filename;
+}
+
+export async function adminImportEventBundle(payload: {
+  file: File;
+  slugOverride?: string;
+  replaceExisting?: boolean;
+}): Promise<AdminEvent> {
+  const form = new FormData();
+  form.append("file", payload.file);
+  if (payload.slugOverride) {
+    form.append("slug_override", payload.slugOverride);
+  }
+  form.append("replace_existing", String(Boolean(payload.replaceExisting)));
+  const data = await handleJson<{ event: AdminEvent }>(
+    await fetch("/api/admin/events/import", {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    })
+  );
+  return data.event;
 }
 
 export async function adminStartIndex(

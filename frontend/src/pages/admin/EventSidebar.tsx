@@ -1,5 +1,5 @@
 import React from "react";
-import { Loader2, Plus } from "lucide-react";
+import { Loader2, Plus, Upload } from "lucide-react";
 import type { AdminEvent, BrowserSession, IndexJob } from "../../api";
 import { Button } from "../../components/ui/button";
 import { SessionsPanel } from "./SessionsPanel";
@@ -12,6 +12,7 @@ interface EventSidebarProps {
   activeJobs: Record<number, IndexJob>;
   onSelectEvent: (eventId: number) => void;
   onOpenCreate: () => void;
+  onOpenImport: () => void;
   onConnectSession: () => void;
   onDeleteSession: (sessionId: number) => Promise<void>;
   bare?: boolean;
@@ -24,6 +25,7 @@ export const EventSidebar: React.FC<EventSidebarProps> = ({
   activeJobs,
   onSelectEvent,
   onOpenCreate,
+  onOpenImport,
   onConnectSession,
   onDeleteSession,
   bare = false,
@@ -38,10 +40,16 @@ export const EventSidebar: React.FC<EventSidebarProps> = ({
       >
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Events</h2>
-          <Button type="button" size="sm" onClick={onOpenCreate}>
-            <Plus className="h-3.5 w-3.5" />
-            New
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button type="button" variant="outline" size="sm" onClick={onOpenImport}>
+              <Upload className="h-3.5 w-3.5" />
+              Import
+            </Button>
+            <Button type="button" size="sm" onClick={onOpenCreate}>
+              <Plus className="h-3.5 w-3.5" />
+              New
+            </Button>
+          </div>
         </div>
 
         {events.length === 0 ? (

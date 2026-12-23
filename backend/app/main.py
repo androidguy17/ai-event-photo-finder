@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 import sqlite3
 import tempfile
 from contextlib import asynccontextmanager
@@ -26,6 +27,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 
 from app.auth import (
     clear_admin_cookie,
@@ -34,6 +36,12 @@ from app.auth import (
     require_admin,
     set_admin_cookie,
     verify_admin_secret,
+)
+from app.bundle import (
+    BundleSlugConflictError,
+    BundleValidationError,
+    export_event_bundle,
+    import_event_bundle,
 )
 from app.config import (
     MATCH_THRESHOLD_PRESETS,
@@ -128,6 +136,7 @@ def create_app(
         return {
             "status": "ok",
             "app": app_cfg.app_name,
+            "search_only_mode": app_cfg.search_only_mode,
             "face_engine": engine.get_status(),
             "msal": get_msal_status(app_cfg),
         }
@@ -155,6 +164,7 @@ def create_app(
     async def admin_me(request: Request) -> dict[str, Any]:
         return {
             "authenticated": is_admin_authenticated(request, app_cfg),
+            "search_only_mode": app_cfg.search_only_mode,
             "msal": get_msal_status(app_cfg),
             "face_engine": engine.get_status(),
             "browser": browser_mgr.status(),
@@ -354,6 +364,79 @@ def create_app(
             "photos": db.list_event_photos(event_id, limit=limit, offset=offset),
             "event_slug": event["slug"],
         }
+
+    @app.get("/api/admin/events/{event_id}/export", dependencies=[Depends(require_admin)])
+    async def admin_export_event(event_id: int) -> FileResponse:
+        event = db.get_event_by_id(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+
+        fd, tmp_name = tempfile.mkstemp(prefix="epf_export_", suffix=".zip")
+        os.close(fd)
+        dest = Path(tmp_name)
+        try:
+            await asyncio.to_thread(
+                export_event_bundle,
+                db,
+                event_id,
+                app_cfg.insightface_model,
+                dest,
+            )
+        except Exception as exc:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=500, detail=f"Failed to export event: {exc}") from exc
+
+        dl_name = sanitize_zip_filename(f"{event['slug']}.framefind.zip", "event.framefind.zip")
+        return FileResponse(
+            path=str(dest),
+            media_type="application/zip",
+            filename=dl_name,
+            headers={"Cache-Control": "no-store"},
+            background=BackgroundTask(lambda p: p.unlink(missing_ok=True), dest),
+        )
+
+    @app.post(
+        "/api/admin/events/import",
+        dependencies=[Depends(require_admin)],
+        status_code=201,
+    )
+    async def admin_import_event(
+        file: UploadFile = File(...),
+        slug_override: Optional[str] = Form(default=None),
+        replace_existing: bool = Form(default=False),
+    ) -> dict[str, Any]:
+        fd, tmp_name = tempfile.mkstemp(prefix="epf_bundle_", suffix=".zip")
+        os.close(fd)
+        dest = Path(tmp_name)
+        max_bytes = app_cfg.max_bundle_upload_mb * 1024 * 1024
+        written = 0
+        try:
+            with dest.open("wb") as out:
+                while chunk := await file.read(1024 * 1024):
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Event bundle exceeds {app_cfg.max_bundle_upload_mb} MB limit.",
+                        )
+                    out.write(chunk)
+            imported = await asyncio.to_thread(
+                import_event_bundle,
+                db,
+                dest,
+                expected_model=app_cfg.insightface_model,
+                max_total_uncompressed_bytes=max_bytes * 2,
+                slug_override=slug_override.strip() if slug_override and slug_override.strip() else None,
+                replace_existing=replace_existing,
+            )
+            return {"event": imported}
+        except BundleSlugConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except BundleValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            dest.unlink(missing_ok=True)
+            await file.close()
 
     # ------------------------------------------------------------------
     # Admin Indexing & Live SSE Progress

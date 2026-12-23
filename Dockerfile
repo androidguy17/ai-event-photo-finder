@@ -11,6 +11,7 @@ RUN npm run build
 FROM python:3.12-slim-bookworm AS runtime
 
 ARG USE_GPU=false
+ARG INSTALL_PLAYWRIGHT=true
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -45,11 +46,14 @@ RUN pip install --upgrade pip \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Playwright Chromium browser for cloud-hosted Microsoft 365 SSO sign-in
-# (libatomic1 is required by Playwright's bundled Node.js driver)
-RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
-    && playwright install chromium \
-    && playwright install-deps chromium \
-    && rm -rf /var/lib/apt/lists/*
+# (set --build-arg INSTALL_PLAYWRIGHT=false for lightweight search-only cloud deploys)
+RUN mkdir -p /ms-playwright \
+    && if [ "$INSTALL_PLAYWRIGHT" = "true" ]; then \
+         apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+         && playwright install chromium \
+         && playwright install-deps chromium \
+         && rm -rf /var/lib/apt/lists/*; \
+       fi
 
 # Copy backend code and compiled frontend bundle
 COPY backend/ ./backend/

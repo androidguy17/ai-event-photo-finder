@@ -10,6 +10,29 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+MAX_SELFIES_PER_SEARCH = 3
+
+MATCH_THRESHOLD_PRESETS: tuple[dict[str, object], ...] = (
+    {
+        "id": "strict",
+        "label": "Strict",
+        "threshold": 0.50,
+        "description": "Only very close matches",
+    },
+    {
+        "id": "balanced",
+        "label": "Balanced",
+        "threshold": 0.40,
+        "description": "Best mix — recommended",
+    },
+    {
+        "id": "broad",
+        "label": "Broad",
+        "threshold": 0.32,
+        "description": "More angles & candid shots",
+    },
+)
+
 
 def _parse_bool(value: str | None, default: bool = False) -> bool:
     if value is None:
@@ -51,12 +74,12 @@ class Settings:
     insightface_home: str = field(
         default_factory=lambda: os.getenv("INSIGHTFACE_HOME", "")
     )
-    det_size: int = field(default_factory=lambda: int(os.getenv("FACE_DET_SIZE", "640")))
+    det_size: int = field(default_factory=lambda: int(os.getenv("FACE_DET_SIZE", "960")))
     default_min_confidence: float = field(
         default_factory=lambda: float(os.getenv("DEFAULT_MIN_CONFIDENCE", "0.5"))
     )
     default_match_threshold: float = field(
-        default_factory=lambda: float(os.getenv("DEFAULT_MATCH_THRESHOLD", "0.45"))
+        default_factory=lambda: float(os.getenv("DEFAULT_MATCH_THRESHOLD", "0.40"))
     )
     face_engine_preload: bool = field(
         default_factory=lambda: _parse_bool(os.getenv("FACE_ENGINE_PRELOAD"), default=False)

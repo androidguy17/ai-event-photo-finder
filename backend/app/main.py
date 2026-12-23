@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 import sqlite3
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import (
     Depends,
@@ -28,13 +30,17 @@ from fastapi.staticfiles import StaticFiles
 from app.auth import (
     clear_admin_cookie,
     create_session_token,
-    get_active_settings,
     is_admin_authenticated,
     require_admin,
     set_admin_cookie,
     verify_admin_secret,
 )
-from app.config import Settings, settings as default_settings
+from app.config import (
+    MATCH_THRESHOLD_PRESETS,
+    MAX_SELFIES_PER_SEARCH,
+    Settings,
+    settings as default_settings,
+)
 from app.database import Database
 from app.face_engine import FaceEngine
 from app.indexer import PhotoIndexer, ProgressBroker
@@ -105,10 +111,11 @@ def create_app(
     app.state.zip_streamer = streamer
     app.state.browser_mgr = browser_mgr
 
+    allow_all_origins = "*" in app_cfg.cors_origins
     app.add_middleware(
         CORSMiddleware,
         allow_origins=app_cfg.cors_origins,
-        allow_credentials=True,
+        allow_credentials=not allow_all_origins,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -173,6 +180,8 @@ def create_app(
             "photo_count": event["photo_count"],
             "face_count": event["face_count"],
             "default_threshold": app_cfg.default_match_threshold,
+            "max_selfies": MAX_SELFIES_PER_SEARCH,
+            "presets": [dict(p) for p in MATCH_THRESHOLD_PRESETS],
         }
 
     @app.get("/api/events/{slug}/photos/{photo_id}/thumb")
@@ -189,32 +198,60 @@ def create_app(
     @app.post("/api/events/{slug}/search")
     async def search_event_by_selfie(
         slug: str,
-        selfie: UploadFile = File(...),
-        threshold: float = Form(default=0.45),
+        selfies: list[UploadFile] = File(default=[]),
+        selfie: Optional[UploadFile] = File(default=None),
+        threshold: Optional[float] = Form(default=None),
     ) -> dict[str, Any]:
         event = db.get_event_by_slug(slug)
         if event is None:
             raise HTTPException(status_code=404, detail="Event not found.")
 
-        threshold = max(0.15, min(0.95, float(threshold)))
-        max_bytes = app_cfg.max_selfie_upload_mb * 1024 * 1024
-        raw_bytes: bytes | None = None
-        try:
-            # Read strictly into RAM; never write selfie to disk.
-            raw_bytes = await selfie.read(max_bytes + 1)
-            if len(raw_bytes) > max_bytes:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"Selfie exceeds {app_cfg.max_selfie_upload_mb} MB limit.",
-                )
-            if not raw_bytes:
-                raise HTTPException(status_code=400, detail="Empty selfie file.")
+        uploads: list[UploadFile] = []
+        if selfie is not None:
+            uploads.append(selfie)
+        if selfies:
+            uploads.extend(selfies)
 
-            result = matcher.match_selfie_bytes(
+        if not uploads:
+            raise HTTPException(
+                status_code=400,
+                detail="Please upload at least 1 selfie.",
+            )
+        if len(uploads) > MAX_SELFIES_PER_SEARCH:
+            for up in uploads:
+                await up.close()
+            raise HTTPException(
+                status_code=400,
+                detail=f"You can upload up to {MAX_SELFIES_PER_SEARCH} selfies at a time.",
+            )
+
+        effective_threshold = (
+            app_cfg.default_match_threshold if threshold is None else float(threshold)
+        )
+        if not math.isfinite(effective_threshold):
+            raise HTTPException(status_code=400, detail="Invalid threshold.")
+        effective_threshold = max(0.15, min(0.95, effective_threshold))
+        max_bytes = app_cfg.max_selfie_upload_mb * 1024 * 1024
+        raw_list: list[bytes] = []
+        try:
+            for up in uploads:
+                # Read strictly into RAM; never write selfies to disk.
+                data = await up.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Selfie exceeds {app_cfg.max_selfie_upload_mb} MB limit.",
+                    )
+                if not data:
+                    raise HTTPException(status_code=400, detail="Empty selfie file.")
+                raw_list.append(data)
+
+            result = await asyncio.to_thread(
+                matcher.match_selfies_bytes,
                 event_id=int(event["id"]),
                 event_slug=event["slug"],
-                selfie_bytes=raw_bytes,
-                threshold=threshold,
+                selfie_bytes_list=raw_list,
+                threshold=effective_threshold,
             )
             return result
         except NoFaceFoundError as exc:
@@ -222,8 +259,9 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         finally:
-            raw_bytes = None
-            await selfie.close()
+            raw_list.clear()
+            for up in uploads:
+                await up.close()
 
     @app.post("/api/events/{slug}/download")
     async def download_selected_photos(
@@ -355,12 +393,16 @@ def create_app(
         event_id: int,
         file: UploadFile = File(...),
         resume: bool = Form(default=True),
-        min_confidence: float = Form(default=0.5),
+        min_confidence: Optional[float] = Form(default=None),
         keep_for_download: bool = Form(default=False),
     ) -> dict[str, Any]:
         event = db.get_event_by_id(event_id)
         if event is None:
             raise HTTPException(status_code=404, detail="Event not found.")
+
+        effective_min_confidence = (
+            float(event["min_confidence"]) if min_confidence is None else float(min_confidence)
+        )
 
         # Stream uploaded zip to temp location (or persistent cache dir only if explicitly opted in).
         if keep_for_download:
@@ -395,7 +437,7 @@ def create_app(
         job = indexer.start_event_index_job(
             event=event,
             resume=resume,
-            min_confidence=min_confidence,
+            min_confidence=effective_min_confidence,
             local_zip_path=dest,
             cleanup_local_zip=not keep_for_download,
         )
@@ -556,6 +598,7 @@ def create_app(
     # ------------------------------------------------------------------
     dist_dir = app_cfg.frontend_dist
     if dist_dir.exists() and (dist_dir / "index.html").exists():
+        dist_root = dist_dir.resolve()
         assets_dir = dist_dir / "assets"
         if assets_dir.exists():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
@@ -564,10 +607,15 @@ def create_app(
         async def serve_spa(full_path: str) -> Response:
             if full_path.startswith("api/"):
                 raise HTTPException(status_code=404, detail="API route not found.")
-            candidate = (dist_dir / full_path).resolve()
+            if "\x00" in full_path:
+                raise HTTPException(status_code=400, detail="Invalid path.")
+            try:
+                candidate = (dist_dir / full_path).resolve()
+            except (ValueError, OSError) as exc:
+                raise HTTPException(status_code=400, detail="Invalid path.") from exc
             if (
                 full_path
-                and str(candidate).startswith(str(dist_dir.resolve()))
+                and candidate.is_relative_to(dist_root)
                 and candidate.is_file()
             ):
                 return FileResponse(str(candidate))

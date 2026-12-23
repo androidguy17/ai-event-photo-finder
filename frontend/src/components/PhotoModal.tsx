@@ -1,101 +1,120 @@
-import React, { useEffect } from "react";
-import { Check, ExternalLink, X } from "lucide-react";
+import React from "react";
+import Lightbox from "yet-another-react-lightbox";
+import Counter from "yet-another-react-lightbox/plugins/counter";
+import Zoom from "yet-another-react-lightbox/plugins/zoom";
+import "yet-another-react-lightbox/styles.css";
+import "yet-another-react-lightbox/plugins/counter.css";
+import { Check, ExternalLink } from "lucide-react";
 import type { PhotoMatch } from "../api";
+import { formatMatchPercent } from "../lib/utils";
 
 interface PhotoModalProps {
-  photo: PhotoMatch | null;
-  selected: boolean;
+  photos: PhotoMatch[];
+  index: number | null;
+  selectedIds: Set<number>;
   onClose: () => void;
+  onIndexChange: (index: number) => void;
   onToggleSelect: (photoId: number) => void;
 }
 
 export const PhotoModal: React.FC<PhotoModalProps> = ({
-  photo,
-  selected,
+  photos,
+  index,
+  selectedIds,
   onClose,
+  onIndexChange,
   onToggleSelect,
 }) => {
-  useEffect(() => {
-    if (!photo) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [photo, onClose]);
+  const isOpen = index !== null && index >= 0 && index < photos.length;
+  const activePhoto = isOpen && index !== null ? photos[index] : null;
+  const activeSelected = activePhoto ? selectedIds.has(activePhoto.photo_id) : false;
 
-  if (!photo) return null;
+  const slides = React.useMemo(
+    () =>
+      photos.map((photo) => ({
+        src: photo.thumbnail_url,
+        alt: photo.filename,
+        width: photo.width > 0 ? photo.width : undefined,
+        height: photo.height > 0 ? photo.height : undefined,
+      })),
+    [photos]
+  );
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/75 p-4 backdrop-blur-sm animate-fade-in"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Preview ${photo.filename}`}
-    >
-      <div
-        className="w-full max-w-lg overflow-hidden rounded-2xl bg-surface shadow-modal border border-stoneborder"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="relative bg-ink/5">
-          <img
-            src={photo.thumbnail_url}
-            alt={photo.filename}
-            className="max-h-[65vh] w-full object-contain bg-neutral-900"
-          />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close preview"
-            className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-surface/90 text-ink shadow hover:bg-surface"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="p-4 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-ink">{photo.filename}</p>
-              <p className="text-xs text-muted">
-                Similarity {(photo.score * 100).toFixed(0)}%
-                {photo.width > 0 && photo.height > 0
-                  ? ` · ${photo.width}×${photo.height}px`
-                  : ""}
-                {photo.face_count > 1 ? ` · ${photo.face_count} people` : ""}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
+    <Lightbox
+      open={isOpen}
+      close={onClose}
+      index={index ?? 0}
+      slides={slides}
+      plugins={[Zoom, Counter]}
+      on={{
+        view: ({ index: nextIndex }) => onIndexChange(nextIndex),
+      }}
+      carousel={{ finite: false, padding: 12 }}
+      animation={{ fade: 220, swipe: 280 }}
+      controller={{ closeOnBackdropClick: true }}
+      zoom={{ maxZoomPixelRatio: 3, doubleClickMaxStops: 2 }}
+      counter={{ container: { style: { top: "max(0.9rem, env(safe-area-inset-top))" } } }}
+      toolbar={{
+        buttons: [
+          activePhoto ? (
             <button
+              key="select-toggle"
               type="button"
-              onClick={() => onToggleSelect(photo.photo_id)}
-              className={`flex-1 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
-                selected
+              onClick={() => onToggleSelect(activePhoto.photo_id)}
+              aria-pressed={activeSelected}
+              aria-label={activeSelected ? "Deselect photo" : "Select photo"}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-3 sm:px-3.5 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                activeSelected
                   ? "bg-accent text-white hover:bg-accent-hover"
-                  : "border border-stoneborder bg-paper text-ink hover:border-ink/30"
+                  : "bg-white/15 text-white hover:bg-white/25 backdrop-blur-sm"
               }`}
             >
-              <Check className="h-4 w-4" />
-              {selected ? "Selected for download" : "Select photo"}
+              <Check className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">{activeSelected ? "Selected" : "Select"}</span>
             </button>
-
-            {photo.open_url && (
-              <a
-                href={photo.open_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stoneborder bg-surface px-4 py-2.5 text-sm font-medium text-ink hover:bg-paper"
-              >
-                <ExternalLink className="h-4 w-4" />
-                Open original
-              </a>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
+          ) : null,
+          activePhoto?.open_url ? (
+            <a
+              key="open-original"
+              href={activePhoto.open_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open original photo"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <ExternalLink className="h-4 w-4" />
+              <span className="hidden sm:inline">Original</span>
+            </a>
+          ) : null,
+          "zoom",
+          "close",
+        ],
+      }}
+      render={{
+        slideFooter: ({ slide }) => {
+          const matched = photos.find((p) => p.thumbnail_url === slide.src);
+          if (!matched) return null;
+          return (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/45 to-transparent px-4 pt-10 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 text-white">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{matched.filename}</p>
+                  <p className="text-xs text-white/75">
+                    {matched.face_count > 1 ? `${matched.face_count} people · ` : ""}
+                    {matched.width > 0 && matched.height > 0
+                      ? `${matched.width}×${matched.height}`
+                      : "Event photo"}
+                  </p>
+                </div>
+                <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold tabular-nums backdrop-blur-sm">
+                  {formatMatchPercent(matched.score)}% match
+                </span>
+              </div>
+            </div>
+          );
+        },
+      }}
+    />
   );
 };

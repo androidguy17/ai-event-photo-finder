@@ -1,11 +1,37 @@
 import React, { useEffect, useState } from "react";
-import { ArrowRight, Calendar, Camera, Lock, ShieldCheck } from "lucide-react";
+import { motion } from "framer-motion";
+import { ArrowRight, Calendar, Camera, Download, Lock, ShieldCheck, Sparkles } from "lucide-react";
 import { fetchPublicEvents, type PublicEvent } from "../api";
 import { BrandMark } from "../components/BrandMark";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Skeleton } from "../components/ui/skeleton";
+import { formatEventDate } from "../lib/utils";
 
 interface HomePageProps {
   onNavigate: (to: string) => void;
 }
+
+const STEPS = [
+  {
+    step: "1",
+    title: "Snap a selfie",
+    detail: "Add 1–3 clear photos from your camera or gallery.",
+    icon: Camera,
+  },
+  {
+    step: "2",
+    title: "AI finds you",
+    detail: "Every matching group and candid shot appears in seconds.",
+    icon: Sparkles,
+  },
+  {
+    step: "3",
+    title: "Save as ZIP",
+    detail: "Pick your favorites and download them together.",
+    icon: Download,
+  },
+];
 
 export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const [events, setEvents] = useState<PublicEvent[]>([]);
@@ -20,121 +46,156 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
 
   return (
     <div className="min-h-dvh flex flex-col">
-      <header className="mx-auto flex w-full max-w-4xl items-center justify-between px-5 py-5">
-        <button
-          type="button"
-          onClick={() => onNavigate("/")}
-          className="flex items-center gap-2.5 text-left"
-        >
-          <BrandMark />
-          <span className="text-base font-bold tracking-tight text-ink">FrameFind</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate("/admin")}
-          className="inline-flex items-center gap-1.5 rounded-full border border-stoneborder bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink shadow-sm hover:border-ink/25"
-        >
-          <Lock className="h-3.5 w-3.5 text-muted" />
-          Organizer Admin
-        </button>
+      <header className="sticky top-0 z-20 border-b border-stoneborder/60 bg-paper/85 backdrop-blur-md pt-safe">
+        <div className="mx-auto flex w-full max-w-4xl items-center justify-between px-4 sm:px-6 pb-3">
+          <button
+            type="button"
+            onClick={() => onNavigate("/")}
+            className="inline-flex min-h-[44px] items-center gap-2.5 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <BrandMark className="h-8 w-8" />
+            <span className="text-base font-bold tracking-tight text-ink">FrameFind</span>
+          </button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onNavigate("/admin")}
+            className="rounded-full px-4"
+          >
+            <Lock className="h-3.5 w-3.5 text-muted" />
+            <span>Organizer</span>
+          </Button>
+        </div>
       </header>
 
-      <main className="mx-auto w-full max-w-4xl flex-1 px-5 pb-16 pt-8 sm:pt-14 space-y-12">
-        <section className="max-w-2xl space-y-4 animate-fade-in">
-          <h1 className="font-serif text-4xl sm:text-5xl font-semibold leading-[1.08] text-ink">
-            Find your event photos with a single selfie.
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 sm:px-6 pb-20 pt-10 sm:pt-16 space-y-12 sm:space-y-14">
+        {/* Editorial Hero */}
+        <motion.section
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+          className="max-w-2xl space-y-5"
+        >
+          <h1 className="font-serif text-[2.35rem] sm:text-5xl font-medium leading-[1.06] text-ink">
+            Find your event photos in seconds.
           </h1>
-          <p className="text-base sm:text-lg leading-relaxed text-muted">
-            Select your event below, snap or upload a quick selfie, and download only your
-            full-resolution photos. Selfies are processed strictly in memory and never stored.
+          <p className="text-base sm:text-lg leading-relaxed text-muted max-w-xl">
+            Open your event below, add a quick selfie, and download only the photos you appear
+            in. No account needed.
           </p>
-          <div className="flex flex-wrap items-center gap-4 pt-1 text-xs font-medium text-muted">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="h-4 w-4 text-accent" />
-              Zero selfie storage
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Camera className="h-4 w-4 text-accent" />
-              On-demand full-resolution ZIP downloads
-            </span>
+          <div className="inline-flex items-center gap-2 text-xs font-medium text-accent">
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span>Private — selfies are deleted immediately after matching</span>
           </div>
-        </section>
+        </motion.section>
 
+        {/* Clean 3-step visual strip */}
+        <motion.section
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+          aria-label="How it works"
+          className="grid gap-3 sm:grid-cols-3 border-y border-stoneborder/80 py-6"
+        >
+          {STEPS.map(({ step, title, detail, icon: Icon }) => (
+            <div key={step} className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                <Icon className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-ink">{title}</h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">{detail}</p>
+              </div>
+            </div>
+          ))}
+        </motion.section>
+
+        {/* Active Events */}
         <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">
-              Active Events
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-widest text-muted">
+              Events
             </h2>
-            {events.length > 0 && (
-              <span className="text-xs text-muted">{events.length} available</span>
+            {!loading && events.length > 0 && (
+              <span className="text-xs font-medium text-muted tabular-nums">
+                {events.length} available
+              </span>
             )}
           </div>
 
           {loading ? (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3.5 sm:grid-cols-2">
               {[1, 2].map((i) => (
-                <div
-                  key={i}
-                  className="h-28 rounded-2xl border border-stoneborder bg-surface/60 animate-pulse"
-                />
+                <Skeleton key={i} className="h-36 rounded-2xl border border-stoneborder/60" />
               ))}
             </div>
           ) : events.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-stoneborder bg-surface p-8 text-center space-y-3">
-              <p className="text-sm font-medium text-ink">No events published yet</p>
-              <p className="text-xs text-muted max-w-md mx-auto">
-                If you're an event organizer, sign in to the Admin Dashboard to connect a
-                OneDrive/SharePoint folder or upload a photo archive.
+            <div className="rounded-2xl border border-dashed border-stoneborder bg-surface px-6 py-10 text-center space-y-3">
+              <p className="font-serif text-xl font-medium text-ink">No events published yet</p>
+              <p className="mx-auto max-w-sm text-sm text-muted leading-relaxed">
+                Are you an organizer? Sign in to create an event and share its private link with
+                guests.
               </p>
-              <button
-                type="button"
-                onClick={() => onNavigate("/admin")}
-                className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover"
-              >
-                Open Admin Dashboard
-                <ArrowRight className="h-4 w-4" />
-              </button>
+              <div className="pt-1">
+                <Button onClick={() => onNavigate("/admin")} size="lg">
+                  Open Organizer Console
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {events.map((ev) => (
-                <button
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              {events.map((ev, idx) => (
+                <motion.button
                   key={ev.slug}
                   type="button"
-                  onClick={() => onNavigate(`/e/${ev.slug}`)}
-                  className="group rounded-2xl border border-stoneborder bg-surface p-5 text-left shadow-card transition hover:border-accent/40 hover:-translate-y-0.5"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.3,
+                    delay: Math.min(idx * 0.05, 0.25),
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  onClick={() => onNavigate(`/e/${encodeURIComponent(ev.slug)}`)}
+                  className="group flex min-h-[132px] flex-col justify-between rounded-2xl border border-stoneborder bg-surface p-5 text-left shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
-                      <h3 className="truncate font-serif text-xl font-medium text-ink group-hover:text-accent transition-colors">
+                    <div className="min-w-0 space-y-1.5">
+                      <h3 className="font-serif text-[1.35rem] font-medium leading-snug text-ink transition-colors group-hover:text-accent">
                         {ev.title}
                       </h3>
                       {ev.description && (
-                        <p className="line-clamp-2 text-xs text-muted">{ev.description}</p>
+                        <p className="line-clamp-2 text-sm text-muted leading-relaxed">
+                          {ev.description}
+                        </p>
                       )}
                     </div>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent mt-1.5" />
-                  </div>
-                  <div className="mt-4 flex flex-wrap items-center gap-3 text-xs text-muted">
-                    {ev.event_date && (
-                      <span className="inline-flex items-center gap-1">
-                        <Calendar className="h-3.5 w-3.5" />
-                        {ev.event_date}
-                      </span>
-                    )}
-                    <span className="tabular-nums">
-                      {ev.photo_count} photo{ev.photo_count === 1 ? "" : "s"} indexed
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper text-muted transition-all group-hover:bg-accent-soft group-hover:text-accent">
+                      <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                     </span>
                   </div>
-                </button>
+
+                  <div className="mt-5 flex flex-wrap items-center gap-2">
+                    {ev.event_date && (
+                      <Badge variant="neutral">
+                        <Calendar className="h-3 w-3 text-muted" />
+                        {formatEventDate(ev.event_date)}
+                      </Badge>
+                    )}
+                    <Badge variant="soft" className="tabular-nums">
+                      {ev.photo_count.toLocaleString()} photo{ev.photo_count === 1 ? "" : "s"}
+                    </Badge>
+                  </div>
+                </motion.button>
               ))}
             </div>
           )}
         </section>
       </main>
 
-      <footer className="border-t border-stoneborder/70 py-5 text-center text-xs text-muted">
-        FrameFind · Private, cloud-streamed event photo discovery
+      <footer className="border-t border-stoneborder/70 py-6 pb-safe text-center text-xs text-muted">
+        FrameFind · Private event photo discovery
       </footer>
     </div>
   );

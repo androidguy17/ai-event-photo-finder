@@ -72,5 +72,154 @@ def test_selfie_with_no_face_raises(test_db):
             event_id=event["id"],
             event_slug="gala-2026",
             selfie_bytes=blank_no_face,
-            threshold=0.45,
+            threshold=0.40,
         )
+
+
+class _StubTTAEngine:
+    """Stub engine returning scripted (embedding, det_score, num_faces) per call."""
+
+    def __init__(self, script):
+        self._script = list(script)
+
+    def extract_query_embedding_tta(
+        self, _image_bgr, min_confidence: float = 0.35, min_face_px: int = 32
+    ):
+        return self._script.pop(0)
+
+
+def test_multi_selfie_fuses_consistent_refs_and_uses_default_threshold(test_db):
+    event = test_db.create_event(slug="multi-2026", title="Multi Selfie Fest")
+    alice = make_unit_vec(50)
+    alice_v2 = make_similar_vec(alice, noise_scale=0.015, seed=51)
+    alice_v3 = make_similar_vec(alice, noise_scale=0.015, seed=52)
+    bob = make_unit_vec(60)
+
+    p_alice = test_db.save_indexed_photo(
+        event_id=event["id"],
+        source_key="a1",
+        filename="alice.jpg",
+        source_url="https://example.com/a1.jpg",
+        thumbnail_webp=b"t",
+        width=800,
+        height=600,
+        faces=[{"embedding": alice, "det_score": 0.96, "bbox": [10, 10, 100, 100]}],
+    )
+    test_db.save_indexed_photo(
+        event_id=event["id"],
+        source_key="b1",
+        filename="bob.jpg",
+        source_url="https://example.com/b1.jpg",
+        thumbnail_webp=b"t",
+        width=800,
+        height=600,
+        faces=[{"embedding": bob, "det_score": 0.96, "bbox": [10, 10, 100, 100]}],
+    )
+
+    s1 = make_jpeg_bytes(color=(10, 20, 30), size=(200, 200))
+    s2 = make_jpeg_bytes(color=(11, 20, 30), size=(200, 200))
+    s3 = make_jpeg_bytes(color=(12, 20, 30), size=(200, 200))
+
+    matcher = SelfieMatcher(
+        test_db,
+        _StubTTAEngine(
+            [
+                (alice, 0.87, 1),
+                (alice_v2, 0.83, 1),
+                (alice_v3, 0.81, 1),
+            ]
+        ),
+    )
+    res = matcher.match_selfies_bytes(
+        event_id=event["id"],
+        event_slug="multi-2026",
+        selfie_bytes_list=[s1, s2, s3],
+    )
+    assert res["threshold"] == 0.40
+    assert res["selfie_count"] == 3
+    assert res["selfies_used"] == 3
+    assert res["selfie_faces_detected"] == 3
+    assert res["selfie_confidence"] == pytest.approx(0.87)
+    assert res["multi_face_detected"] is False
+    assert res["reference_warnings"] == []
+    assert [m["photo_id"] for m in res["matches"]] == [p_alice]
+
+
+def test_multi_selfie_excludes_outlier_and_handles_partial_bad_inputs(test_db):
+    event = test_db.create_event(slug="warn-2026", title="Warnings Event")
+    alice = make_unit_vec(70)
+    stranger = make_unit_vec(71)
+    assert float(alice @ stranger) < 0.30
+
+    test_db.save_indexed_photo(
+        event_id=event["id"],
+        source_key="a1",
+        filename="alice.jpg",
+        source_url="https://example.com/a1.jpg",
+        thumbnail_webp=b"t",
+        width=800,
+        height=600,
+        faces=[{"embedding": alice, "det_score": 0.95, "bbox": [10, 10, 100, 100]}],
+    )
+
+    good = make_jpeg_bytes(color=(10, 20, 30), size=(200, 200))
+    bad_no_face = make_jpeg_bytes(color=(255, 0, 0), size=(200, 200))
+    outlier = make_jpeg_bytes(color=(90, 20, 30), size=(200, 200))
+
+    # 1 no-face + 1 multi-face good (primary) + 1 outlier
+    matcher = SelfieMatcher(
+        test_db,
+        _StubTTAEngine(
+            [
+                (None, 0.0, 0),
+                (alice, 0.91, 2),
+                (stranger, 0.50, 1),  # outlier AND low confidence < 0.55
+            ]
+        ),
+    )
+    res = matcher.match_selfies_bytes(
+        event_id=event["id"],
+        event_slug="warn-2026",
+        selfie_bytes_list=[bad_no_face, good, outlier],
+        threshold=0.40,
+    )
+    assert res["selfie_count"] == 3
+    assert res["selfies_used"] == 1
+    assert res["selfie_faces_detected"] == 3  # 2 from good + 1 from outlier
+    assert res["multi_face_detected"] is True
+    assert res["match_count"] == 1
+    warnings_text = " ".join(res["reference_warnings"]).lower()
+    assert "no face detected" in warnings_text
+    assert "multiple faces" in warnings_text
+    assert "different person" in warnings_text
+    assert "clarity" in warnings_text
+
+    # 1 corrupt + 1 valid selfie still succeeds
+    matcher_corrupt = SelfieMatcher(test_db, _StubTTAEngine([(alice, 0.88, 1)]))
+    res_corrupt = matcher_corrupt.match_selfies_bytes(
+        event_id=event["id"],
+        event_slug="warn-2026",
+        selfie_bytes_list=[b"corrupt-bytes", good],
+    )
+    assert res_corrupt["selfies_used"] == 1
+    assert any("could not be read" in w.lower() for w in res_corrupt["reference_warnings"])
+
+
+def test_multi_selfie_validation_errors(test_db):
+    event = test_db.create_event(slug="val-2026", title="Validation Event")
+    matcher = SelfieMatcher(test_db, FakeFaceEngine())
+    one = make_jpeg_bytes(color=(42, 80, 120), size=(200, 200))
+
+    with pytest.raises(ValueError, match="at least 1"):
+        matcher.match_selfies_bytes(
+            event_id=event["id"],
+            event_slug="val-2026",
+            selfie_bytes_list=[],
+        )
+    with pytest.raises(ValueError, match="up to 3"):
+        matcher.match_selfies_bytes(
+            event_id=event["id"],
+            event_slug="val-2026",
+            selfie_bytes_list=[one, one, one, one],
+        )
+

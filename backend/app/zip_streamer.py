@@ -28,11 +28,16 @@ def _dedupe_name(name: str, seen: dict[str, int]) -> str:
     if name not in seen:
         seen[name] = 1
         return name
-    count = seen[name]
-    seen[name] = count + 1
     stem = PurePosixPath(name).stem
     suffix = PurePosixPath(name).suffix
-    return f"{stem}_{count}{suffix}"
+    count = seen[name]
+    while True:
+        candidate = f"{stem}_{count}{suffix}"
+        count += 1
+        if candidate not in seen:
+            seen[name] = count
+            seen[candidate] = 1
+            return candidate
 
 
 def _build_cookie_jar_from_storage_state(storage_state: dict[str, Any] | None) -> httpx.Cookies:
@@ -125,43 +130,45 @@ class ZipStreamer:
 
         zs = zipstream.ZipStream(compress_type=zipstream.ZIP_STORED)
 
-        for photo in photos:
-            safe_name = _dedupe_name(
-                sanitize_zip_filename(photo["filename"], f"photo_{photo['id']}.jpg"),
-                seen_names,
-            )
+        try:
+            for photo in photos:
+                safe_name = _dedupe_name(
+                    sanitize_zip_filename(photo["filename"], f"photo_{photo['id']}.jpg"),
+                    seen_names,
+                )
+                try:
+                    data = self._fetcher(
+                        photo,
+                        cookies=cookies,
+                        timeout=self.cfg.http_timeout_seconds,
+                        remote_zip_cache=remote_zip_cache,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Skipping photo %s (%s) during ZIP stream: %s",
+                        photo.get("id"),
+                        safe_name,
+                        exc,
+                    )
+                    skipped.append(f"{safe_name}: {exc}")
+                    continue
 
-            def _make_stream(
-                p: dict[str, Any], target_name: str
-            ) -> Callable[[], Iterator[bytes]]:
-                def _gen() -> Iterator[bytes]:
-                    try:
-                        data = self._fetcher(
-                            p,
-                            cookies=cookies,
-                            timeout=self.cfg.http_timeout_seconds,
-                            remote_zip_cache=remote_zip_cache,
-                        )
-                        chunk_size = 64 * 1024
-                        for offset in range(0, len(data), chunk_size):
-                            yield data[offset : offset + chunk_size]
-                        del data
-                    except Exception as exc:
-                        logger.warning(
-                            "Skipping photo %s (%s) during ZIP stream: %s",
-                            p.get("id"),
-                            target_name,
-                            exc,
-                        )
-                        skipped.append(f"{target_name}: {exc}")
-                        yield (
-                            f"Could not download {target_name}: {exc}\n"
-                        ).encode("utf-8")
+                def _chunk_stream(payload: bytes) -> Iterator[bytes]:
+                    chunk_size = 64 * 1024
+                    for offset in range(0, len(payload), chunk_size):
+                        yield payload[offset : offset + chunk_size]
 
-                return _gen
+                # Stream one fetched photo at a time over the socket, then release its buffer.
+                zs.add(_chunk_stream(data), arcname=safe_name)
+                yield from zs.file()
+                del data
 
-            # Only fetch lazily as chunks are sent over the socket (one photo in RAM at a time).
-            zs.add(_make_stream(photo, safe_name)(), arcname=safe_name)
+            if skipped:
+                error_report = ("\n".join(skipped) + "\n").encode("utf-8")
+                err_name = _dedupe_name("_download_errors.txt", seen_names)
+                zs.add(error_report, arcname=err_name)
+                yield from zs.file()
 
-        yield from zs
-        remote_zip_cache.clear()
+            yield from zs.finalize()
+        finally:
+            remote_zip_cache.clear()

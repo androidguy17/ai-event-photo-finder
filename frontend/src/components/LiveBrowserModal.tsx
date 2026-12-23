@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Globe, KeyRound, Loader2, RefreshCw, Save, ShieldCheck, X } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Globe, KeyRound, Loader2, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import {
   adminBrowserAction,
   adminBrowserClose,
@@ -8,6 +8,18 @@ import {
   adminImportSession,
   type BrowserSession,
 } from "../api";
+import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
+import { Input } from "./ui/input";
+import { Label } from "./ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+import { Textarea } from "./ui/textarea";
 
 interface LiveBrowserModalProps {
   open: boolean;
@@ -33,55 +45,76 @@ export const LiveBrowserModal: React.FC<LiveBrowserModalProps> = ({
   const [textInput, setTextInput] = useState("");
   const [cookieJson, setCookieJson] = useState("");
   const [error, setError] = useState("");
+
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const pollRef = useRef<number | null>(null);
+  const frameUrlRef = useRef<string>("");
+  const inFlightRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const replaceFrameUrl = useCallback((nextUrl: string) => {
+    if (frameUrlRef.current) {
+      URL.revokeObjectURL(frameUrlRef.current);
+    }
+    frameUrlRef.current = nextUrl;
+    setFrameUrl(nextUrl);
+  }, []);
 
   useEffect(() => {
     setTargetUrl(defaultUrl || "https://login.microsoftonline.com");
   }, [defaultUrl]);
 
+  // Revoke any remaining blob URL on unmount only (avoid redundant revoke on every state update)
+  useEffect(() => {
+    return () => {
+      if (frameUrlRef.current) {
+        URL.revokeObjectURL(frameUrlRef.current);
+        frameUrlRef.current = "";
+      }
+    };
+  }, []);
+
+  // Poll screenshots with AbortController + in-flight guard so slow links never pile up
   useEffect(() => {
     if (!open || !active) {
-      if (pollRef.current) {
-        window.clearInterval(pollRef.current);
-        pollRef.current = null;
-      }
+      abortRef.current?.abort();
+      abortRef.current = null;
+      inFlightRef.current = false;
       return;
     }
 
+    let cancelled = false;
+
     const fetchFrame = async () => {
+      if (cancelled || inFlightRef.current) return;
+      inFlightRef.current = true;
+      const controller = new AbortController();
+      abortRef.current = controller;
       try {
         const resp = await fetch(`/api/admin/browser/screenshot?t=${Date.now()}`, {
           credentials: "include",
+          signal: controller.signal,
         });
-        if (!resp.ok) return;
+        if (!resp.ok || cancelled) return;
         const blob = await resp.blob();
-        setFrameUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return URL.createObjectURL(blob);
-        });
+        if (cancelled) return;
+        replaceFrameUrl(URL.createObjectURL(blob));
       } catch {
-        // ignore transient frame error
+        // Ignore aborted or transient frame fetch failures
+      } finally {
+        inFlightRef.current = false;
       }
     };
 
     fetchFrame();
-    pollRef.current = window.setInterval(fetchFrame, 1200);
+    const timer = window.setInterval(fetchFrame, 1200);
     return () => {
-      if (pollRef.current) {
-        window.clearInterval(pollRef.current);
-        pollRef.current = null;
-      }
+      cancelled = true;
+      window.clearInterval(timer);
+      abortRef.current?.abort();
+      abortRef.current = null;
+      inFlightRef.current = false;
     };
-  }, [open, active]);
-
-  useEffect(() => {
-    return () => {
-      if (frameUrl) URL.revokeObjectURL(frameUrl);
-    };
-  }, [frameUrl]);
-
-  if (!open) return null;
+  }, [open, active, replaceFrameUrl]);
 
   const handleStart = async () => {
     setLoading(true);
@@ -132,6 +165,7 @@ export const LiveBrowserModal: React.FC<LiveBrowserModalProps> = ({
     try {
       const session = await adminBrowserSave(label || "Microsoft 365 Session", accountHint);
       setActive(false);
+      replaceFrameUrl("");
       onSessionSaved(session);
       onClose();
     } catch (err: any) {
@@ -161,131 +195,110 @@ export const LiveBrowserModal: React.FC<LiveBrowserModalProps> = ({
   };
 
   const handleClose = async () => {
+    abortRef.current?.abort();
     if (active) {
       try {
         await adminBrowserClose();
       } catch {
-        // ignore
+        // ignore close errors
       }
       setActive(false);
+      replaceFrameUrl("");
     }
     onClose();
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/70 p-3 sm:p-6 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Microsoft 365 Sign-In"
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          void handleClose();
+        }
+      }}
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-surface shadow-modal border border-stoneborder">
-        <div className="flex items-center justify-between border-b border-stoneborder px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-5 w-5 text-accent" />
+      <DialogContent className="max-w-4xl max-h-[92dvh] flex flex-col p-0">
+        <DialogHeader>
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
             <div>
-              <h2 className="text-base font-semibold text-ink">
-                Connect Institutional OneDrive / SharePoint
-              </h2>
-              <p className="text-xs text-muted">
-                Passwords are never stored — only the encrypted browser session cookies.
-              </p>
+              <DialogTitle>Connect Microsoft 365 / SharePoint</DialogTitle>
+              <DialogDescription>
+                Passwords are never stored — only encrypted browser session cookies.
+              </DialogDescription>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            aria-label="Close modal"
-            className="rounded-lg p-1.5 text-muted hover:bg-paper hover:text-ink"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+        </DialogHeader>
 
-        <div className="flex border-b border-stoneborder px-5 gap-6 text-sm">
-          <button
-            type="button"
-            onClick={() => setTab("interactive")}
-            className={`inline-flex items-center gap-1.5 border-b-2 py-3 font-medium transition ${
-              tab === "interactive"
-                ? "border-accent text-accent"
-                : "border-transparent text-muted hover:text-ink"
-            }`}
-          >
-            <Globe className="h-4 w-4" />
-            Cloud Browser Sign-In
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("import")}
-            className={`inline-flex items-center gap-1.5 border-b-2 py-3 font-medium transition ${
-              tab === "import"
-                ? "border-accent text-accent"
-                : "border-transparent text-muted hover:text-ink"
-            }`}
-          >
-            <KeyRound className="h-4 w-4" />
-            Paste Cookie / Session JSON
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
           {error && (
-            <div className="rounded-xl border border-warm/30 bg-warm/10 px-3.5 py-2.5 text-xs text-warm">
+            <div
+              role="alert"
+              className="rounded-xl border border-warm-border bg-warm-soft px-3.5 py-2.5 text-xs font-medium text-warm"
+            >
               {error}
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-muted">
-                Session label
-              </label>
-              <input
-                type="text"
+            <div className="space-y-1.5">
+              <Label htmlFor="browser-session-label">Session label</Label>
+              <Input
+                id="browser-session-label"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                className="w-full rounded-xl border border-stoneborder bg-paper px-3 py-2 text-sm focus:border-accent focus:outline-none"
                 placeholder="e.g. College Photo Team"
               />
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-muted">
-                Account hint (optional)
-              </label>
-              <input
-                type="text"
+            <div className="space-y-1.5">
+              <Label htmlFor="browser-account-hint">Account hint (optional)</Label>
+              <Input
+                id="browser-account-hint"
                 value={accountHint}
                 onChange={(e) => setAccountHint(e.target.value)}
-                className="w-full rounded-xl border border-stoneborder bg-paper px-3 py-2 text-sm focus:border-accent focus:outline-none"
                 placeholder="e.g. media@college.edu"
               />
             </div>
           </div>
 
-          {tab === "interactive" ? (
-            <div className="space-y-3">
+          <Tabs
+            value={tab}
+            onValueChange={(v) => setTab(v as "interactive" | "import")}
+            className="w-full"
+          >
+            <TabsList>
+              <TabsTrigger value="interactive">
+                <Globe className="h-4 w-4" />
+                <span>Cloud Browser</span>
+              </TabsTrigger>
+              <TabsTrigger value="import">
+                <KeyRound className="h-4 w-4" />
+                <span>Paste Cookies JSON</span>
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="interactive" className="space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="url"
-                  value={targetUrl}
-                  onChange={(e) => setTargetUrl(e.target.value)}
-                  placeholder="https://login.microsoftonline.com or your SharePoint folder URL"
-                  className="flex-1 rounded-xl border border-stoneborder bg-paper px-3 py-2 text-sm focus:border-accent focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleStart}
-                  disabled={loading}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
-                >
+                <div className="flex-1 space-y-1.5">
+                  <Label htmlFor="browser-target-url" className="sr-only">
+                    Sign-in or SharePoint URL
+                  </Label>
+                  <Input
+                    id="browser-target-url"
+                    type="url"
+                    value={targetUrl}
+                    onChange={(e) => setTargetUrl(e.target.value)}
+                    placeholder="https://login.microsoftonline.com or your folder URL"
+                  />
+                </div>
+                <Button type="button" onClick={handleStart} disabled={loading}>
                   {loading ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <RefreshCw className="h-4 w-4" />
                   )}
                   {active ? "Restart Browser" : "Launch Browser"}
-                </button>
+                </Button>
               </div>
 
               {active ? (
@@ -300,99 +313,99 @@ export const LiveBrowserModal: React.FC<LiveBrowserModalProps> = ({
                         className="w-full cursor-crosshair select-none"
                       />
                     ) : (
-                      <div className="flex h-64 items-center justify-center text-sm text-white/70">
-                        Loading browser frame...
+                      <div className="flex h-64 items-center justify-center gap-2 text-sm text-white/75">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Loading browser view...
                       </div>
                     )}
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      value={textInput}
-                      onChange={(e) => setTextInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleType(true);
-                        }
-                      }}
-                      placeholder="Type email, password, or MFA code into focused field..."
-                      className="flex-1 rounded-xl border border-stoneborder bg-paper px-3 py-2 text-sm focus:border-accent focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleType(false)}
-                      className="rounded-xl border border-stoneborder bg-surface px-3.5 py-2 text-xs font-semibold hover:bg-paper"
-                    >
-                      Type
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleType(true)}
-                      className="rounded-xl border border-stoneborder bg-surface px-3.5 py-2 text-xs font-semibold hover:bg-paper"
-                    >
-                      Type + Enter
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adminBrowserAction({ action: "press", key: "Backspace" })}
-                      className="rounded-xl border border-stoneborder bg-surface px-3 py-2 text-xs font-medium hover:bg-paper"
-                    >
-                      Backspace
-                    </button>
+                    <div className="flex-1">
+                      <Label htmlFor="browser-type-input" className="sr-only">
+                        Text to type into active browser field
+                      </Label>
+                      <Input
+                        id="browser-type-input"
+                        value={textInput}
+                        onChange={(e) => setTextInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleType(true);
+                          }
+                        }}
+                        placeholder="Type email, password, or MFA code..."
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 sm:flex gap-2">
+                      <Button type="button" variant="outline" size="sm" onClick={() => handleType(false)}>
+                        Type
+                      </Button>
+                      <Button type="button" variant="outline" size="sm" onClick={() => handleType(true)}>
+                        Enter
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => adminBrowserAction({ action: "press", key: "Backspace" })}
+                      >
+                        Bksp
+                      </Button>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                    <span className="truncate max-w-md">URL: {currentUrl}</span>
-                    <button
-                      type="button"
-                      onClick={handleSave}
-                      disabled={loading}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
-                    >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-safe">
+                    <span className="truncate text-xs text-muted max-w-md">
+                      URL: {currentUrl}
+                    </span>
+                    <Button type="button" onClick={handleSave} disabled={loading}>
                       <Save className="h-4 w-4" />
-                      Save Authenticated Session
-                    </button>
+                      Save Session
+                    </Button>
                   </div>
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-stoneborder bg-paper p-6 text-center text-sm text-muted">
-                  Click <strong>Launch Browser</strong> to open your college Microsoft 365 login
-                  page right here. Complete SSO & MFA, then click{" "}
-                  <strong>Save Authenticated Session</strong>.
+                  Click <strong className="text-ink">Launch Browser</strong> to sign in with SSO
+                  and MFA, then save the session securely.
                 </div>
               )}
-            </div>
-          ) : (
-            <div className="space-y-3">
+            </TabsContent>
+
+            <TabsContent value="import" className="space-y-3 pb-safe">
               <p className="text-xs leading-relaxed text-muted">
-                If Microsoft blocks datacenter IPs from interactive login, sign into the
-                SharePoint/OneDrive folder in your own browser, export cookies using a
-                standard extension (such as Cookie-Editor JSON) or Playwright{" "}
-                <code>storage_state.json</code>, and paste it below. It will be encrypted at
-                rest with your server secret.
+                If Microsoft blocks datacenter logins, sign in using your own browser, export
+                cookies as JSON (Cookie-Editor or Playwright{" "}
+                <code className="rounded bg-secondary px-1 py-0.5 text-[11px]">
+                  storage_state.json
+                </code>
+                ), and paste below.
               </p>
-              <textarea
-                rows={8}
-                value={cookieJson}
-                onChange={(e) => setCookieJson(e.target.value)}
-                placeholder='{"cookies": [...]} or [{"name": "FedAuth", "value": "...", "domain": ".sharepoint.com"}]'
-                className="w-full rounded-xl border border-stoneborder bg-paper p-3 font-mono text-xs focus:border-accent focus:outline-none"
-              />
-              <button
+              <div className="space-y-1.5">
+                <Label htmlFor="browser-cookie-json">Session / Cookies JSON</Label>
+                <Textarea
+                  id="browser-cookie-json"
+                  rows={8}
+                  value={cookieJson}
+                  onChange={(e) => setCookieJson(e.target.value)}
+                  placeholder='{"cookies": [...]} or [{"name": "FedAuth", "value": "...", "domain": ".sharepoint.com"}]'
+                  className="font-mono"
+                />
+              </div>
+              <Button
                 type="button"
                 onClick={handleImport}
                 disabled={loading || !cookieJson.trim()}
-                className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
               >
                 {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                Encrypt & Save Session
-              </button>
-            </div>
-          )}
+                Encrypt &amp; Save Session
+              </Button>
+            </TabsContent>
+          </Tabs>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

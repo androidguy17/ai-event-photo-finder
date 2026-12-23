@@ -3,63 +3,120 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --background: 40 23% 97%;
+    --foreground: 240 6% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 6% 10%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 6% 10%;
+    --primary: 175 77% 26%;
+    --primary-hover: 176 76% 21%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 38 22% 93%;
+    --secondary-foreground: 240 6% 10%;
+    --muted: 38 20% 93%;
+    --muted-foreground: 36 7% 37%;
+    --accent-soft: 168 38% 94%;
+    --warning: 32 82% 31%;
+    --warning-soft: 42 86% 95%;
+    --destructive: 0 74% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --destructive-soft: 0 86% 97%;
+    --border: 40 16% 88%;
+    --input: 40 16% 84%;
+    --ring: 175 77% 26%;
+    --radius: 0.875rem;
+    color-scheme: light;
+  }
+
+  * {
+    border-color: hsl(var(--border));
+  }
+
   html {
-    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
-    background-color: #faf9f7;
-    color: #18181b;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
     min-height: 100dvh;
-    background-image: radial-gradient(
-      ellipse 80% 50% at 50% -10%,
-      rgba(15, 118, 110, 0.055),
-      transparent 70%
-    );
+    overflow-x: clip;
+    background-color: hsl(var(--background));
+    background-image:
+      radial-gradient(ellipse 90% 42% at 50% -10%, rgba(15, 118, 110, 0.065), transparent 72%),
+      radial-gradient(ellipse 55% 32% at 95% 4%, rgba(180, 128, 66, 0.045), transparent 70%);
+    background-attachment: fixed;
   }
 
   h1,
   h2 {
-    letter-spacing: -0.025em;
+    letter-spacing: -0.028em;
+  }
+
+  button,
+  a,
+  [role="button"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
   }
 }
 
-/* Custom subtle range slider */
-input[type="range"].epf-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 6px;
-  border-radius: 9999px;
-  background: #e6e2da;
-  outline: none;
+@layer utilities {
+  .pt-safe {
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+  }
+
+  .pb-safe {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+
+  .pb-sticky-safe {
+    padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+  }
+
+  .px-safe {
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
 }
 
-input[type="range"].epf-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 9999px;
-  background: #0f766e;
-  border: 3px solid #ffffff;
-  box-shadow: 0 2px 6px rgba(24, 24, 27, 0.22);
-  cursor: pointer;
-  transition: transform 0.12s ease;
+/* Refine yet-another-react-lightbox appearance to match warm studio feel */
+.yarl__root {
+  --yarl__color_backdrop: #111113;
+  --yarl__color_button: rgba(255, 255, 255, 0.94);
+  --yarl__color_button_active: #ffffff;
+  --yarl__counter_filter: none;
+  font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
 }
 
-input[type="range"].epf-slider::-webkit-slider-thumb:active {
-  transform: scale(1.1);
+.yarl__toolbar {
+  padding-top: max(0.5rem, env(safe-area-inset-top)) !important;
+  padding-right: max(0.5rem, env(safe-area-inset-right)) !important;
+  gap: 0.25rem;
 }
 
-input[type="range"].epf-slider::-moz-range-thumb {
-  width: 22px;
-  height: 22px;
-  border-radius: 9999px;
-  background: #0f766e;
-  border: 3px solid #ffffff;
-  box-shadow: 0 2px 6px rgba(24, 24, 27, 0.22);
-  cursor: pointer;
+.yarl__counter {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding-left: max(0.75rem, env(safe-area-inset-left)) !important;
+  opacity: 0.9;
+}
+
+.yarl__button {
+  min-width: 44px;
+  min-height: 44px;
 }
 
 @keyframes fadeSlideIn {
@@ -74,9 +131,16 @@ input[type="range"].epf-slider::-moz-range-thumb {
 }
 
 .animate-fade-in {
-  animation: fadeSlideIn 0.28s ease-out both;
+  animation: fadeSlideIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.pb-safe {
-  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

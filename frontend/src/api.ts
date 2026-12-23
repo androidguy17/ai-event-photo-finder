@@ -1,5 +1,33 @@
 export type IngestionMode = "onedrive_link" | "playwright_sso" | "zip_source";
 
+export interface EventPreset {
+  id: string;
+  label: string;
+  threshold: number;
+  description: string;
+}
+
+export const DEFAULT_PRESETS: EventPreset[] = [
+  {
+    id: "strict",
+    label: "Strict",
+    threshold: 0.5,
+    description: "Only very close matches",
+  },
+  {
+    id: "balanced",
+    label: "Balanced",
+    threshold: 0.4,
+    description: "Best mix — recommended",
+  },
+  {
+    id: "broad",
+    label: "Broad",
+    threshold: 0.32,
+    description: "More angles & candid shots",
+  },
+];
+
 export interface PublicEvent {
   slug: string;
   title: string;
@@ -8,6 +36,8 @@ export interface PublicEvent {
   photo_count: number;
   face_count: number;
   default_threshold?: number;
+  max_selfies?: number;
+  presets?: EventPreset[];
 }
 
 export interface IndexJob {
@@ -52,8 +82,12 @@ export interface PhotoMatch {
 export interface SearchResponse {
   event_slug: string;
   threshold: number;
+  selfie_count?: number;
+  selfies_used?: number;
   selfie_faces_detected: number;
   selfie_confidence: number;
+  multi_face_detected?: boolean;
+  reference_warnings?: string[];
   match_count: number;
   matches: PhotoMatch[];
   privacy_note: string;
@@ -82,6 +116,7 @@ export interface AdminMeResponse {
     loaded: boolean;
     providers: string[];
     device: string;
+    det_size?: number | [number, number];
   };
   browser: {
     active: boolean;
@@ -90,12 +125,43 @@ export interface AdminMeResponse {
   };
 }
 
+export async function copyToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback (non-HTTPS or restricted Safari contexts)
+    }
+  }
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.left = "-9999px";
+    textarea.style.top = "0";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const copied = document.execCommand("copy");
+    textarea.remove();
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
 async function handleJson<T>(resp: Response): Promise<T> {
   if (!resp.ok) {
     let detail = `Request failed (${resp.status})`;
     try {
       const data = await resp.json();
-      if (data?.detail) detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      if (data?.detail) {
+        detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      }
     } catch {
       // ignore parse failure
     }
@@ -113,13 +179,15 @@ export async function fetchPublicEvent(slug: string): Promise<PublicEvent> {
   return handleJson<PublicEvent>(await fetch(`/api/events/${encodeURIComponent(slug)}`));
 }
 
-export async function searchBySelfie(
+export async function searchBySelfies(
   slug: string,
-  file: File,
+  files: File[],
   threshold: number
 ): Promise<SearchResponse> {
   const form = new FormData();
-  form.append("selfie", file);
+  for (const file of files) {
+    form.append("selfies", file);
+  }
   form.append("threshold", String(threshold));
   const resp = await fetch(`/api/events/${encodeURIComponent(slug)}/search`, {
     method: "POST",
@@ -128,7 +196,15 @@ export async function searchBySelfie(
   return handleJson<SearchResponse>(resp);
 }
 
-export async function downloadSelectedZip(slug: string, photoIds: number[]): Promise<void> {
+export async function searchBySelfie(
+  slug: string,
+  file: File,
+  threshold: number
+): Promise<SearchResponse> {
+  return searchBySelfies(slug, [file], threshold);
+}
+
+export async function downloadSelectedZip(slug: string, photoIds: number[]): Promise<string> {
   const resp = await fetch(`/api/events/${encodeURIComponent(slug)}/download`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -144,15 +220,17 @@ export async function downloadSelectedZip(slug: string, photoIds: number[]): Pro
     }
     throw new Error(msg);
   }
+  const filename = `${slug}-photos.zip`;
   const blob = await resp.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${slug}-photos.zip`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return filename;
 }
 
 // ---------------- Admin API ----------------

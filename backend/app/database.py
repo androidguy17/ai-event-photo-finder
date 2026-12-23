@@ -466,7 +466,7 @@ class Database:
                 SELECT p.thumbnail_webp
                 FROM photos p
                 JOIN events e ON e.id = p.event_id
-                WHERE e.slug = ? AND p.id = ?
+                WHERE e.slug = ? AND p.id = ? AND p.status = 'indexed'
                 """,
                 (event_slug.strip().lower(), photo_id),
             ).fetchone()

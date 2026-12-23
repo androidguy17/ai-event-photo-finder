@@ -12,7 +12,7 @@ from PIL import Image
 
 from app.config import Settings
 from app.database import Database
-from app.face_engine import DetectedFace, decode_image_bytes, normalize_embedding
+from app.face_engine import DetectedFace, FaceEngine, decode_image_bytes, normalize_embedding
 from app.main import create_app
 
 
@@ -53,6 +53,7 @@ class FakeFaceEngine:
     def get_status(self) -> dict[str, Any]:
         return {
             "model": "buffalo_l-fake",
+            "det_size": 960,
             "loaded": True,
             "providers": ["CPUExecutionProvider"],
             "device": "cpu",
@@ -61,7 +62,12 @@ class FakeFaceEngine:
     def load(self) -> None:
         pass
 
-    def extract_faces(self, image_bgr: np.ndarray, min_confidence: float = 0.5) -> list[DetectedFace]:
+    def extract_faces(
+        self,
+        image_bgr: np.ndarray,
+        min_confidence: float = 0.5,
+        min_face_px: int = 24,
+    ) -> list[DetectedFace]:
         self.call_count += 1
         # Derive deterministic face vector from average pixel color if not explicitly mapped.
         mean_rgb = image_bgr.mean(axis=(0, 1))
@@ -69,21 +75,49 @@ class FakeFaceEngine:
         if seed >= 250:
             return []  # Simulate "no face found" image (tolerating JPEG rounding).
         vec = make_unit_vec(seed)
+        bbox = [20, 20, 200, 200]
+        if min_face_px > 0 and ((bbox[2] - bbox[0]) < min_face_px or (bbox[3] - bbox[1]) < min_face_px):
+            return []
         return [
             f
-            for f in [DetectedFace(embedding=vec, det_score=0.95, bbox=[20, 20, 200, 200])]
+            for f in [DetectedFace(embedding=vec, det_score=0.95, bbox=bbox)]
             if f.det_score >= min_confidence
         ]
 
+    def extract_query_embedding_tta(
+        self,
+        image_bgr: np.ndarray,
+        min_confidence: float = 0.35,
+        min_face_px: int = 32,
+    ) -> tuple[np.ndarray | None, float, int]:
+        return FaceEngine.extract_query_embedding_tta(
+            self,  # type: ignore[arg-type]
+            image_bgr,
+            min_confidence=min_confidence,
+            min_face_px=min_face_px,
+        )
+
     def extract_faces_from_bytes(
-        self, image_bytes: bytes, min_confidence: float = 0.5
+        self,
+        image_bytes: bytes,
+        min_confidence: float = 0.5,
+        min_face_px: int = 24,
     ) -> tuple[list[DetectedFace], int, int]:
         img = decode_image_bytes(image_bytes)
         h, w = img.shape[:2]
         if image_bytes in self.embedding_map:
-            faces = [f for f in self.embedding_map[image_bytes] if f.det_score >= min_confidence]
+            faces = [
+                f
+                for f in self.embedding_map[image_bytes]
+                if f.det_score >= min_confidence
+                and (
+                    len(f.bbox) != 4
+                    or min_face_px <= 0
+                    or ((f.bbox[2] - f.bbox[0]) >= min_face_px and (f.bbox[3] - f.bbox[1]) >= min_face_px)
+                )
+            ]
             return faces, w, h
-        return self.extract_faces(img, min_confidence=min_confidence), w, h
+        return self.extract_faces(img, min_confidence=min_confidence, min_face_px=min_face_px), w, h
 
 
 @pytest.fixture

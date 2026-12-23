@@ -1,6 +1,6 @@
 import React from "react";
 
-export const BrandMark: React.FC<{ className?: string }> = ({ className = "h-7 w-7" }) => (
+export const BrandMark: React.FC<{ className?: string }> = ({ className = "h-8 w-8" }) => (
   <svg
     viewBox="0 0 32 32"
     fill="none"
@@ -15,9 +15,9 @@ export const BrandMark: React.FC<{ className?: string }> = ({ className = "h-7 w
       strokeWidth="2"
       strokeLinecap="round"
     />
-    <circle cx="16" cy="15.5" r="3" fill="white" />
+    <circle cx="16" cy="15.25" r="3" fill="white" />
     <path
-      d="M12.2 20.4C13.1 19 14.45 18.25 16 18.25C17.55 18.25 18.9 19 19.8 20.4"
+      d="M12.2 20.5C13.1 19.1 14.45 18.35 16 18.35C17.55 18.35 18.9 19.1 19.8 20.5"
       stroke="white"
       strokeWidth="1.8"
       strokeLinecap="round"

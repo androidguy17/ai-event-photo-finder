@@ -24,6 +24,7 @@ import asyncio
 from html.parser import HTMLParser
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any, Callable
@@ -214,44 +215,112 @@ def _normalize_sharepoint_probe_url(origin: str, probe_url: str) -> str:
     return probe_url
 
 
+def _strip_sharepoint_cookies(storage_state: dict[str, Any] | None) -> dict[str, Any]:
+    """Return a copy of storage_state without sharepoint.com cookies (keeps Entra/Microsoft SSO cookies)."""
+    if not storage_state:
+        return {"cookies": [], "origins": []}
+    kept = [
+        c
+        for c in storage_state.get("cookies", [])
+        if "sharepoint.com" not in str(c.get("domain", "")).lower()
+    ]
+    return {"cookies": kept, "origins": list(storage_state.get("origins", []))}
+
+
+def _personal_site_url_for_email(origin: str, email: str) -> str:
+    """Build https://<host>/personal/<user_slug> from an M365 email address."""
+    if not origin or not email or "@" not in email:
+        return ""
+    slug = re.sub(r"[^a-z0-9]", "_", email.strip().lower())
+    slug = re.sub(r"_+", "_", slug).strip("_")
+    return f"{origin}/personal/{slug}" if slug else ""
+
+
+def _is_sharepoint_url_bad(url: str) -> bool:
+    low = (url or "").lower()
+    return any(
+        bad in low
+        for bad in (
+            "login.microsoftonline.com",
+            "login.live.com",
+            "accessdenied.aspx",
+            "error.aspx",
+            "authenticate.aspx",
+        )
+    )
+
+
 def _is_sharepoint_auth_valid(
     client: httpx.Client,
     origin: str,
     probe_url: str = "",
+    *,
+    user_email: str = "",
 ) -> tuple[bool, str]:
     """Return (True, account_email_or_hint) if cookies authenticate against SharePoint."""
     if not origin:
         return False, ""
     site_url = _extract_sharepoint_site_url(origin, probe_url)
     normalized_probe = _normalize_sharepoint_probe_url(origin, probe_url)
-    api_candidates = [f"{site_url}/_api/web/currentuser"]
-    if site_url != origin:
-        api_candidates.append(f"{origin}/_api/web/currentuser")
+    personal_url = _personal_site_url_for_email(origin, user_email)
+
+    api_candidates: list[str] = []
+    for base in (personal_url, site_url, origin):
+        if base:
+            cand = f"{base}/_api/web/currentuser"
+            if cand not in api_candidates:
+                api_candidates.append(cand)
+
+    def _try_currentuser(url: str) -> tuple[bool, str]:
+        resp = client.get(
+            url,
+            headers={
+                "Accept": "application/json;odata=nometadata",
+                "User-Agent": _BROWSER_USER_AGENT,
+            },
+            follow_redirects=False,
+        )
+        if resp.status_code == 200:
+            ct = (resp.headers.get("content-type") or "").lower()
+            if "json" in ct or resp.text.lstrip().startswith("{"):
+                try:
+                    data = resp.json()
+                    hint = str(
+                        data.get("Email")
+                        or data.get("UserPrincipalName")
+                        or data.get("Title")
+                        or ""
+                    )
+                    return True, hint
+                except Exception:
+                    return True, ""
+        return False, ""
 
     try:
         for api_url in api_candidates:
-            resp = client.get(
-                api_url,
-                headers={
-                    "Accept": "application/json;odata=nometadata",
-                    "User-Agent": _BROWSER_USER_AGENT,
-                },
-                follow_redirects=False,
-            )
-            if resp.status_code == 200:
-                ct = (resp.headers.get("content-type") or "").lower()
-                if "json" in ct or resp.text.lstrip().startswith("{"):
-                    try:
-                        data = resp.json()
-                        hint = str(
-                            data.get("Email")
-                            or data.get("UserPrincipalName")
-                            or data.get("Title")
-                            or ""
-                        )
-                        return True, hint
-                    except Exception:
-                        return True, ""
+            ok, hint = _try_currentuser(api_url)
+            if ok:
+                return True, hint
+
+        # Follow SharePoint root — lands on authenticated user's OneDrive (/personal/<user>/...)
+        r_root = client.get(
+            f"{origin}/",
+            headers={"User-Agent": _BROWSER_USER_AGENT},
+            follow_redirects=True,
+        )
+        final_root = str(r_root.url)
+        if (
+            r_root.status_code == 200
+            and "sharepoint.com" in final_root.lower()
+            and not _is_sharepoint_url_bad(final_root)
+        ):
+            body_head = r_root.text[:2048].lower()
+            if "sign in to your account" not in body_head and "access denied" not in body_head:
+                landed_site = _extract_sharepoint_site_url(origin, final_root)
+                hint = ""
+                if landed_site and landed_site != origin:
+                    _, hint = _try_currentuser(f"{landed_site}/_api/web/currentuser")
+                return True, hint
 
         # Fallback: verify authenticated access to the normalized folder/OneDrive URL
         if normalized_probe:
@@ -263,19 +332,30 @@ def _is_sharepoint_auth_valid(
                     follow_redirects=False,
                 )
                 loc = (r2.headers.get("location") or "").lower()
-                if r2.status_code == 200 and "login.microsoftonline.com" not in str(r2.url).lower():
+                if r2.status_code == 200 and not _is_sharepoint_url_bad(str(r2.url)):
                     body_head = r2.text[:2048].lower()
-                    if "login.microsoftonline.com" not in body_head and "sign in to your account" not in body_head:
+                    if (
+                        "login.microsoftonline.com" not in body_head
+                        and "sign in to your account" not in body_head
+                        and "access denied" not in body_head
+                    ):
                         return True, ""
-                if r2.status_code in {301, 302, 303, 307, 308} and "sharepoint.com" in loc and "login.microsoftonline.com" not in loc:
+                if (
+                    r2.status_code in {301, 302, 303, 307, 308}
+                    and "sharepoint.com" in loc
+                    and not _is_sharepoint_url_bad(loc)
+                ):
                     r3 = client.get(
                         urljoin(normalized_probe, r2.headers["location"]),
                         headers={"User-Agent": _BROWSER_USER_AGENT},
                         follow_redirects=False,
                     )
-                    if r3.status_code == 200 and "login.microsoftonline.com" not in str(r3.url).lower():
+                    if r3.status_code == 200 and not _is_sharepoint_url_bad(str(r3.url)):
                         body_head = r3.text[:2048].lower()
-                        if "sign in to your account" not in body_head:
+                        if (
+                            "sign in to your account" not in body_head
+                            and "access denied" not in body_head
+                        ):
                             return True, ""
     except Exception as exc:
         logger.debug("SharePoint session probe failed for %s: %s", origin, exc)
@@ -368,8 +448,9 @@ async def _attempt_playwright_silent_renew_async(
                 "--disable-background-networking",
             ],
         )
+        clean_state = _strip_sharepoint_cookies(storage_state)
         context = await browser.new_context(
-            storage_state=storage_state,
+            storage_state=clean_state,
             viewport={"width": 1280, "height": 800},
             user_agent=_BROWSER_USER_AGENT,
         )
@@ -389,13 +470,25 @@ async def _attempt_playwright_silent_renew_async(
 
         while time.monotonic() < deadline:
             cur_url = (page.url or "").lower()
-            if "sharepoint.com" in cur_url and "login.microsoftonline.com" not in cur_url:
+            if "sharepoint.com" in cur_url and not _is_sharepoint_url_bad(cur_url):
                 cookies = await context.cookies()
-                if any(
+                has_fedauth = any(
                     str(c.get("name", "")).lower() == "fedauth"
                     and "sharepoint.com" in str(c.get("domain", "")).lower()
                     for c in cookies
-                ):
+                )
+                has_user_session = any(
+                    (
+                        str(c.get("name", "")).lower() == "rtfa"
+                        and "sharepoint.com" in str(c.get("domain", "")).lower()
+                    )
+                    or (
+                        str(c.get("name", "")).lower() in {"estsauthpersistent", "estsauth"}
+                        and "microsoftonline.com" in str(c.get("domain", "")).lower()
+                    )
+                    for c in cookies
+                )
+                if has_fedauth and (not auto_email or has_user_session):
                     new_state = await context.storage_state()
                     return new_state, "renewed_playwright"
 
@@ -650,11 +743,11 @@ class SessionRenewer:
                 }
 
             origin = infer_sharepoint_origin(None, target_url)
-            target_url = _normalize_sharepoint_probe_url(origin, target_url)
+            login_target = f"{origin}/"
             logger.info("Bootstrapping new M365 session via automated headless login...")
             pw_state, pw_reason = _run_playwright_renew_sync(
                 {"cookies": [], "origins": []},
-                target_url,
+                login_target,
                 timeout_ms=self.cfg.playwright_timeout_ms,
                 auto_email=auto_email,
                 auto_password=auto_password,
@@ -666,7 +759,12 @@ class SessionRenewer:
                     cookies=pw_jar,
                     headers={"User-Agent": _BROWSER_USER_AGENT},
                 ) as verify_client:
-                    ok, hint = _is_sharepoint_auth_valid(verify_client, origin, target_url)
+                    ok, hint = _is_sharepoint_auth_valid(
+                        verify_client,
+                        origin,
+                        login_target,
+                        user_email=auto_email,
+                    )
                     merged, _ = merge_jar_into_storage_state(pw_state, verify_client.cookies)
                 if ok:
                     saved = self.db.save_browser_session(
@@ -787,7 +885,9 @@ class SessionRenewer:
                 self._last_status[session_id] = res
                 return res
 
+            auto_email, auto_password = self._auto_credentials()
             target_probe = _normalize_sharepoint_probe_url(origin, target_url or origin)
+            login_target = f"{origin}/"
             jar = build_cookie_jar(state)
 
             with httpx.Client(
@@ -797,7 +897,12 @@ class SessionRenewer:
             ) as client:
                 # 1. Fast liveness check (also picks up SharePoint sliding-window cookie rotation)
                 if not force_renew:
-                    valid, hint = _is_sharepoint_auth_valid(client, origin, target_probe)
+                    valid, hint = _is_sharepoint_auth_valid(
+                        client,
+                        origin,
+                        target_probe,
+                        user_email=auto_email,
+                    )
                     if valid:
                         merged, changed = merge_jar_into_storage_state(state, client.cookies)
                         if changed or hint:
@@ -821,16 +926,28 @@ class SessionRenewer:
                         self._last_status[session_id] = res
                         return res
 
-                # 2. Pure-HTTP silent SSO renewal (works on Cloud Run even without Playwright)
+            # 2. Pure-HTTP silent SSO renewal using Entra cookies (strip stale sharepoint.com cookies)
+            stripped_state = _strip_sharepoint_cookies(state)
+            stripped_jar = build_cookie_jar(stripped_state)
+            with httpx.Client(
+                timeout=25.0,
+                cookies=stripped_jar,
+                headers={"User-Agent": _BROWSER_USER_AGENT},
+            ) as sso_client:
                 logger.info("Attempting silent HTTP renewal for M365 session %d...", session_id)
-                _attempt_http_silent_sso_renew(client, target_probe)
-                valid_after_http, hint = _is_sharepoint_auth_valid(client, origin, target_probe)
+                _attempt_http_silent_sso_renew(sso_client, login_target)
+                valid_after_http, hint = _is_sharepoint_auth_valid(
+                    sso_client,
+                    origin,
+                    login_target,
+                    user_email=auto_email,
+                )
                 if valid_after_http:
-                    merged, _ = merge_jar_into_storage_state(state, client.cookies)
+                    merged, _ = merge_jar_into_storage_state(stripped_state, sso_client.cookies)
                     self.db.update_browser_session_state(
                         session_id,
                         merged,
-                        account_hint=hint or None,
+                        account_hint=hint or auto_email or None,
                     )
                     if self._on_session_updated:
                         self._on_session_updated()
@@ -841,20 +958,19 @@ class SessionRenewer:
                         "renewed": True,
                         "has_persistent_sso": has_persistent_sso_cookies(merged),
                         "cookie_count": len(merged.get("cookies", [])),
-                        "account_hint": hint,
+                        "account_hint": hint or auto_email,
                         "detail": "Session expired and was silently renewed via Microsoft SSO.",
                     }
                     self._last_status[session_id] = res
                     return res
 
             # 3. Headless Playwright silent SSO / automated env-credential login fallback
-            auto_email, auto_password = self._auto_credentials()
             pw_reason = "expired"
             if persistent_sso or (auto_email and auto_password):
                 logger.info("Attempting headless Playwright renewal for M365 session %d...", session_id)
                 pw_state, pw_reason = _run_playwright_renew_sync(
-                    state,
-                    target_probe,
+                    stripped_state,
+                    login_target,
                     timeout_ms=self.cfg.playwright_timeout_ms,
                     auto_email=auto_email,
                     auto_password=auto_password,
@@ -866,7 +982,12 @@ class SessionRenewer:
                         cookies=pw_jar,
                         headers={"User-Agent": _BROWSER_USER_AGENT},
                     ) as verify_client:
-                        ok, hint = _is_sharepoint_auth_valid(verify_client, origin, target_probe)
+                        ok, hint = _is_sharepoint_auth_valid(
+                            verify_client,
+                            origin,
+                            login_target,
+                            user_email=auto_email,
+                        )
                         merged, _ = merge_jar_into_storage_state(pw_state, verify_client.cookies)
                     if ok:
                         self.db.update_browser_session_state(

@@ -12,7 +12,10 @@ from app.database import Database
 from app.main import _resolve_working_open_url
 from app.session_renewer import (
     _extract_sharepoint_site_url,
+    _is_sharepoint_auth_valid,
     _normalize_sharepoint_probe_url,
+    _personal_site_url_for_email,
+    _strip_sharepoint_cookies,
     has_persistent_sso_cookies,
     merge_jar_into_storage_state,
 )
@@ -392,3 +395,73 @@ def test_zip_streamer_redeems_sharepoint_folder_link_on_404_and_caches(tmp_path:
     assert data2 == jpeg
     assert calls["redeem"] == 1
     assert calls["photo"] == 3
+
+
+def test_strip_sharepoint_cookies_and_personal_site_url():
+    state = {
+        "cookies": [
+            {"name": "FedAuth", "value": "stale", "domain": "bitsom-my.sharepoint.com", "path": "/"},
+            {"name": "rtFa", "value": "old", "domain": ".sharepoint.com", "path": "/"},
+            {"name": "ESTSAUTHPERSISTENT", "value": "keep", "domain": ".login.microsoftonline.com", "path": "/"},
+        ],
+        "origins": [{"origin": "https://login.microsoftonline.com", "localStorage": []}],
+    }
+    stripped = _strip_sharepoint_cookies(state)
+    assert [c["name"] for c in stripped["cookies"]] == ["ESTSAUTHPERSISTENT"]
+    assert stripped["origins"] == state["origins"]
+
+    assert _personal_site_url_for_email(
+        "https://bitsom-my.sharepoint.com",
+        "varun.goel2028@bitsom.edu.in",
+    ) == "https://bitsom-my.sharepoint.com/personal/varun_goel2028_bitsom_edu_in"
+
+
+def test_is_sharepoint_auth_valid_rejects_access_denied_and_checks_personal_site():
+    origin = "https://bitsom-my.sharepoint.com"
+    probe = f"{origin}/personal/marketing_committee_bitsom_edu_in/_layouts/15/onedrive.aspx?id=foo"
+
+    # Case 1: AccessDenied.aspx (200 HTML) must return False
+    def denied_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/_api/web/currentuser" in url:
+            return httpx.Response(403, text="Forbidden", request=request)
+        if url.rstrip("/") == origin:
+            return httpx.Response(
+                302,
+                headers={"Location": f"{origin}/personal/other/_layouts/15/AccessDenied.aspx"},
+                request=request,
+            )
+        if "AccessDenied.aspx" in url:
+            return httpx.Response(200, text="<html>Access Denied</html>", request=request)
+        return httpx.Response(403, request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(denied_handler)) as c_denied:
+        ok, hint = _is_sharepoint_auth_valid(
+            c_denied,
+            origin,
+            probe,
+            user_email="varun.goel2028@bitsom.edu.in",
+        )
+        assert ok is False
+        assert hint == ""
+
+    # Case 2: Personal site /_api/web/currentuser returning 200 JSON succeeds with email hint
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/personal/varun_goel2028_bitsom_edu_in/_api/web/currentuser" in url:
+            return httpx.Response(
+                200,
+                json={"Email": "varun.goel2028@bitsom.edu.in", "Title": "Varun Goel"},
+                request=request,
+            )
+        return httpx.Response(403, request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(ok_handler)) as c_ok:
+        ok, hint = _is_sharepoint_auth_valid(
+            c_ok,
+            origin,
+            probe,
+            user_email="varun.goel2028@bitsom.edu.in",
+        )
+        assert ok is True
+        assert hint == "varun.goel2028@bitsom.edu.in"

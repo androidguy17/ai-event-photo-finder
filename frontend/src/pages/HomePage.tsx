@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, Calendar, Lock, ShieldCheck, Sparkles } from "lucide-react";
+import { motion } from "framer-motion";
+import { ArrowRight, Calendar, Lock, ShieldCheck } from "lucide-react";
 import {
   fetchEventHighlights,
   fetchPublicEvents,
@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { BrandMark } from "../components/BrandMark";
 import { MotionBackdrop } from "../components/MotionBackdrop";
+import { SnapPipelineHero } from "../components/SnapPipelineHero";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
@@ -19,7 +20,6 @@ interface HomePageProps {
 }
 
 const TILE_PALETTES = ["bg-butter", "bg-lavender", "bg-mint", "bg-peach"];
-const ROTATING_WORDS = ["seconds.", "one tap.", "full HD."];
 const TICKER_PHRASES = [
   "BITSOM CAMPUS SNAPS",
   "FLASH A SELFIE",
@@ -43,7 +43,6 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const [events, setEvents] = useState<PublicEvent[]>([]);
   const [highlights, setHighlights] = useState<HighlightPhoto[]>([]);
   const [loading, setLoading] = useState(true);
-  const [wordIdx, setWordIdx] = useState(0);
 
   useEffect(() => {
     document.title = "BITSnap — BITSoM Event Photo Finder";
@@ -56,13 +55,6 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
         setHighlights(hlList);
       })
       .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setWordIdx((prev) => (prev + 1) % ROTATING_WORDS.length);
-    }, 2600);
-    return () => window.clearInterval(id);
   }, []);
 
   const totalPhotos = useMemo(
@@ -103,87 +95,22 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
             </div>
           </motion.button>
 
-          <div className="flex items-center gap-1.5">
-            {totalPhotos > 0 && (
-              <Badge variant="mint" className="hidden sm:inline-flex py-1 px-2.5 tabular-nums">
-                <span className="h-2 w-2 rounded-full bg-mint-strong animate-pulse" aria-hidden="true" />
-                {totalPhotos.toLocaleString()} snaps
-              </Badge>
-            )}
-            <Button variant="soft" size="sm" onClick={() => onNavigate("/admin")}>
-              <Lock className="h-3 w-3" />
-              <span>Admin</span>
-            </Button>
-          </div>
+          <Button variant="soft" size="sm" onClick={() => onNavigate("/admin")}>
+            <Lock className="h-3 w-3" />
+            <span>Admin</span>
+          </Button>
         </header>
 
-        {/* Playful Animated Hero Banner with Camera-Flash Sweep & Rotating Pill */}
-        <motion.section
-          initial={{ opacity: 0, y: 14, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ type: "spring", stiffness: 280, damping: 24 }}
-          className="relative"
-        >
-          <div className="overflow-hidden rounded-2xl border-[1.5px] border-ink bg-surface shadow-brutal-lg">
-            <div className="hero-flash-sweep relative aspect-[2/1] w-full overflow-hidden bg-cream">
-              <img
-                src="/brand/hero-bitsom.webp"
-                alt="BITSoM students taking a selfie together on campus"
-                className="h-full w-full object-cover object-center"
-              />
-              <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-ink/85 via-ink/40 to-transparent" />
-
-              {/* Top-left live pill */}
-              <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full border-[1.25px] border-ink bg-butter px-2.5 py-1 font-display text-[11px] font-bold text-ink shadow-brutal-xs">
-                <Sparkles className="h-3 w-3" />
-                LIVE AT BITSOM
-              </span>
-
-              {/* Punchline + Rotating Pill Word */}
-              <div className="absolute inset-x-3 bottom-3 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <h1 className="font-display text-xl sm:text-[1.6rem] font-bold leading-none text-white drop-shadow-[0_2px_0_rgba(24,24,27,0.95)]">
-                  Spot yourself in
-                </h1>
-                <span className="relative inline-flex h-8 min-w-[108px] items-center justify-center overflow-hidden rounded-full border-[1.5px] border-ink bg-butter px-3 shadow-brutal-xs">
-                  <AnimatePresence mode="wait">
-                    <motion.span
-                      key={ROTATING_WORDS[wordIdx]}
-                      initial={{ y: 16, opacity: 0 }}
-                      animate={{ y: 0, opacity: 1 }}
-                      exit={{ y: -16, opacity: 0 }}
-                      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                      className="font-display text-base sm:text-lg font-bold leading-none text-ink"
-                    >
-                      {ROTATING_WORDS[wordIdx]}
-                    </motion.span>
-                  </AnimatePresence>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Interactive bouncing stickers */}
-          <motion.button
-            type="button"
-            aria-label="Campus snaps camera sticker"
-            whileHover={{ scale: 1.2, rotate: 12 }}
-            whileTap={{ scale: 0.85, rotate: -15 }}
-            onClick={() => events[0] && onNavigate(`/e/${encodeURIComponent(events[0].slug)}`)}
-            className="animate-float absolute -right-2 -top-3 flex h-10 w-10 items-center justify-center rounded-xl border-[1.5px] border-ink bg-lavender text-lg shadow-brutal-sm"
-          >
-            📸
-          </motion.button>
-          <motion.button
-            type="button"
-            aria-label="Sparkle sticker"
-            whileHover={{ scale: 1.25, rotate: -14 }}
-            whileTap={{ scale: 0.85, rotate: 16 }}
-            onClick={() => setWordIdx((prev) => (prev + 1) % ROTATING_WORDS.length)}
-            className="animate-float-delay absolute -left-2 bottom-10 flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-ink bg-mint text-sm shadow-brutal-xs"
-          >
-            ✨
-          </motion.button>
-        </motion.section>
+        {/* Interactive Clipo + Wowww.art-Inspired Motion-Graphic Hero */}
+        <SnapPipelineHero
+          highlights={highlights}
+          totalPhotos={totalPhotos}
+          onJumpLatest={
+            events[0]
+              ? () => onNavigate(`/e/${encodeURIComponent(events[0].slug)}`)
+              : undefined
+          }
+        />
 
         {/* Opposite-direction Kinetic Ticker Ribbon */}
         <div
@@ -204,7 +131,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
         {marqueeItems.length > 0 && (
           <section
             aria-label="Recent campus snaps"
-            className="marquee-wrap -mx-4 overflow-hidden py-1.5"
+            className="marquee-wrap -mx-4 overflow-hidden py-1"
           >
             <div className="animate-marquee gap-3 px-4">
               {marqueeItems.map((item, idx) => (

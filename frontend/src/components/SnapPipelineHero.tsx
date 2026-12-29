@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowUpRight, Check } from "lucide-react";
 import type { HighlightPhoto } from "../api";
@@ -11,6 +11,16 @@ interface SnapPipelineHeroProps {
 }
 
 type WorkerBeat = "hunt" | "lock" | "carry";
+
+interface FigmaWord {
+  text: string;
+  tag: string;
+}
+
+interface FigmaStatement {
+  id: string;
+  rows: [FigmaWord[], FigmaWord[]];
+}
 
 const REEL_FRAMES_TOP = [
   { src: "/brand/hero/frame-other-1.webp", alt: "Campus friends group photo" },
@@ -30,12 +40,72 @@ const REEL_FRAMES_BOTTOM = [
   { src: "/brand/hero/frame-other-1.webp", alt: "Campus friends group photo" },
 ];
 
-const DYNAMIC_STATEMENTS = [
-  { top: "FIND", boxed: "YOURSELF", after: "FAST.", tag: "FACE-LOCK · 98%" },
-  { top: "ONE SELFIE.", boxed: "EVERY", after: "PHOTO.", tag: "AI MATCH · 99%" },
-  { top: "SKIP THE", boxed: "1,000+", after: "SCROLL.", tag: "INSTANT · 1s" },
-  { top: "SPOT", boxed: "YOUR GANG", after: "NOW.", tag: "GROUP SHOT" },
-  { top: "FILM ROLL TO", boxed: "GALLERY", after: "DROP.", tag: "NO ZIP" },
+const FIGMA_STATEMENTS: FigmaStatement[] = [
+  {
+    id: "one-selfie",
+    rows: [
+      [
+        { text: "ONE", tag: "INPUT" },
+        { text: "SELFIE.", tag: "FACE-LOCK · 98%" },
+      ],
+      [
+        { text: "EVERY", tag: "AI MATCH · 99%" },
+        { text: "PHOTO.", tag: "FULL HD" },
+      ],
+    ],
+  },
+  {
+    id: "find-yourself",
+    rows: [
+      [
+        { text: "FIND", tag: "SCANNING" },
+        { text: "YOURSELF", tag: "FACE-LOCK · 98%" },
+      ],
+      [
+        { text: "IN", tag: "CROWD" },
+        { text: "SECONDS.", tag: "INSTANT · 1s" },
+      ],
+    ],
+  },
+  {
+    id: "skip-scroll",
+    rows: [
+      [
+        { text: "SKIP", tag: "ZERO EFFORT" },
+        { text: "THE", tag: "FILTER" },
+      ],
+      [
+        { text: "1,000+", tag: "AUTO-PICK" },
+        { text: "SCROLL.", tag: "DONE" },
+      ],
+    ],
+  },
+  {
+    id: "spot-gang",
+    rows: [
+      [
+        { text: "SPOT", tag: "DETECT" },
+        { text: "YOUR", tag: "GROUP SHOT" },
+      ],
+      [
+        { text: "GANG", tag: "98% MATCH" },
+        { text: "NOW.", tag: "SAVED" },
+      ],
+    ],
+  },
+  {
+    id: "gallery-drop",
+    rows: [
+      [
+        { text: "REEL", tag: "35MM" },
+        { text: "TO", tag: "SYNC" },
+      ],
+      [
+        { text: "GALLERY.", tag: "NO ZIP" },
+        { text: "DIRECT.", tag: "1-TAP" },
+      ],
+    ],
+  },
 ];
 
 /** Single 35mm cinema frame cell with its OWN sprocket holes + black borders,
@@ -47,7 +117,7 @@ const FilmCell: React.FC<{ src: string; alt: string }> = ({ src, alt }) => (
       <span className="h-[5px] w-[7px] rounded-[1.5px] bg-[#FAF8F3]" />
       <span className="h-[5px] w-[7px] rounded-[1.5px] bg-[#FAF8F3]" />
     </div>
-    <div className="h-[52px] sm:h-[58px] w-full overflow-hidden rounded-[4px] border border-[#3F3F46] bg-cream">
+    <div className="h-[50px] sm:h-[56px] w-full overflow-hidden rounded-[4px] border border-[#3F3F46] bg-cream">
       <img
         src={src}
         alt={alt}
@@ -87,6 +157,234 @@ const MovingFilmReel: React.FC<{
   );
 };
 
+interface BoxRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Full-width dark Figma-inspired artboard where a real live selection bounding box
+ *  physically glides, stretches, and resizes from word to word with smart alignment guides,
+ *  live W×H pixel readout, and a multiplayer AI cursor tugging the corner handle. */
+const FigmaDynamicCenterBox: React.FC<{
+  statement: FigmaStatement;
+  wordIdx: number;
+  prefersReduced: boolean;
+}> = ({ statement, wordIdx, prefersReduced }) => {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const wordRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const [box, setBox] = useState<BoxRect | null>(null);
+
+  const flatWords = useMemo(
+    () => [...statement.rows[0], ...statement.rows[1]],
+    [statement]
+  );
+  const safeWordIdx = wordIdx % flatWords.length;
+  const activeWord = flatWords[safeWordIdx];
+
+  const measureActiveWord = () => {
+    const container = stageRef.current;
+    const el = wordRefs.current[safeWordIdx];
+    if (!container || !el) return;
+    const cRect = container.getBoundingClientRect();
+    const wRect = el.getBoundingClientRect();
+    const padX = 7;
+    const padY = 4;
+    setBox({
+      left: wRect.left - cRect.left - padX,
+      top: wRect.top - cRect.top - padY,
+      width: wRect.width + padX * 2,
+      height: wRect.height + padY * 2,
+    });
+  };
+
+  useLayoutEffect(() => {
+    measureActiveWord();
+    // Re-measure one frame later in case webfont or AnimatePresence transition settled
+    const raf = window.requestAnimationFrame(measureActiveWord);
+    const t = window.setTimeout(measureActiveWord, 120);
+    window.addEventListener("resize", measureActiveWord);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+      window.removeEventListener("resize", measureActiveWord);
+    };
+  }, [statement.id, safeWordIdx]);
+
+  const dimW = box ? Math.round(box.width) : 96;
+  const dimH = box ? Math.round(box.height) : 30;
+  const posX = box ? Math.max(0, Math.round(box.left)) : 16;
+  const posY = box ? Math.max(0, Math.round(box.top)) : 12;
+
+  return (
+    <div className="w-full overflow-hidden rounded-[18px] border-[2px] border-ink bg-[#121218] shadow-[4px_4px_0_#F57E10]">
+      {/* Mini Figma Frame Header Chrome */}
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#1A1A23] px-2.5 py-1">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-mono text-[9px] font-bold text-[#60A5FA]">#</span>
+          <span className="truncate font-mono text-[8.5px] sm:text-[9.5px] font-semibold tracking-wide text-white/80">
+            Frame 1 · BITSnap
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0 font-mono text-[8px] sm:text-[9px] tabular-nums text-white/55">
+          <span className="hidden sm:inline">X:{posX}</span>
+          <span className="hidden sm:inline">Y:{posY}</span>
+          <span className="inline-flex items-center gap-1 rounded bg-[#2563EB]/25 px-1.5 py-[1px] text-[#93C5FD] font-bold">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+            AUTO
+          </span>
+        </div>
+      </div>
+
+      {/* Live Figma Canvas Area filling full central width & height */}
+      <div
+        ref={stageRef}
+        className="relative flex min-h-[142px] sm:min-h-[154px] w-full flex-col items-center justify-center overflow-hidden px-3 py-6 sm:px-5 sm:py-7"
+        style={{
+          backgroundImage:
+            "radial-gradient(rgba(255,255,255,0.11) 1px, transparent 1px)",
+          backgroundSize: "14px 14px",
+        }}
+      >
+        {/* Red/Pink Figma Smart-Guide Alignment Crosshairs tracking the selected word */}
+        {box && (
+          <>
+            <motion.div
+              aria-hidden="true"
+              animate={{ top: box.top + box.height / 2 }}
+              transition={
+                prefersReduced
+                  ? { duration: 0 }
+                  : { type: "spring", stiffness: 360, damping: 28, mass: 0.7 }
+              }
+              className="pointer-events-none absolute inset-x-0 h-[1px] border-t border-dashed border-[#F43F5E]/45"
+            />
+            <motion.div
+              aria-hidden="true"
+              animate={{ left: box.left + box.width / 2 }}
+              transition={
+                prefersReduced
+                  ? { duration: 0 }
+                  : { type: "spring", stiffness: 360, damping: 28, mass: 0.7 }
+              }
+              className="pointer-events-none absolute inset-y-0 w-[1px] border-l border-dashed border-[#F43F5E]/45"
+            />
+          </>
+        )}
+
+        {/* THE LIVE MORPHING FIGMA BLUE SELECTION FRAME (adjusts exact x/y/w/h on every word!) */}
+        {box && (
+          <motion.div
+            aria-hidden="true"
+            initial={false}
+            animate={{
+              left: box.left,
+              top: box.top,
+              width: box.width,
+              height: box.height,
+            }}
+            transition={
+              prefersReduced
+                ? { duration: 0 }
+                : { type: "spring", stiffness: 380, damping: 26, mass: 0.65 }
+            }
+            className="pointer-events-none absolute z-10 border-[1.75px] border-[#3B82F6] bg-[#3B82F6]/[0.18]"
+          >
+            {/* Top-left dynamic Figma tag pill */}
+            <motion.span
+              key={activeWord.tag}
+              initial={prefersReduced ? false : { opacity: 0, y: 3, scale: 0.92 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.16 }}
+              className="absolute -top-[18px] -left-[1.5px] whitespace-nowrap rounded-[3px] bg-[#2563EB] px-1.5 py-[1.5px] font-mono text-[7.5px] sm:text-[8.5px] font-bold tracking-wider text-white shadow-sm"
+            >
+              {activeWord.tag}
+            </motion.span>
+
+            {/* Crisp 4 corner Figma resize handles */}
+            <span className="absolute -left-[4px] -top-[4px] h-[7px] w-[7px] border-[1.5px] border-[#3B82F6] bg-white" />
+            <span className="absolute -right-[4px] -top-[4px] h-[7px] w-[7px] border-[1.5px] border-[#3B82F6] bg-white" />
+            <span className="absolute -bottom-[4px] -left-[4px] h-[7px] w-[7px] border-[1.5px] border-[#3B82F6] bg-white" />
+            <span className="absolute -bottom-[4px] -right-[4px] h-[7px] w-[7px] border-[1.5px] border-[#3B82F6] bg-white" />
+
+            {/* Live bottom-center Figma W × H pixel dimension pill */}
+            <span className="absolute -bottom-[17px] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[3px] bg-[#2563EB] px-1.5 py-[1px] font-mono text-[7.5px] sm:text-[8px] font-bold tabular-nums text-white shadow-sm">
+              {dimW} × {dimH}
+            </span>
+
+            {/* Animated Multiplayer Figma Cursor tugging the bottom-right corner handle */}
+            <motion.div
+              key={`cur-${statement.id}-${safeWordIdx}`}
+              animate={
+                prefersReduced
+                  ? undefined
+                  : { x: [6, 0, 3, 0], y: [5, 0, 2, 0] }
+              }
+              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute -bottom-[19px] -right-[22px] z-20 flex items-start"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="h-4 w-4 sm:h-[18px] sm:w-[18px] drop-shadow-[1px_1.5px_0_rgba(0,0,0,0.8)]"
+              >
+                <path
+                  d="M4 3L20 11L12.5 13L9.5 20L4 3Z"
+                  fill="#FFE047"
+                  stroke="#18181B"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span className="-ml-1 mt-2.5 rounded-[3px] border border-ink bg-[#F57E10] px-1 py-[0.5px] font-mono text-[7px] font-extrabold tracking-tight text-white shadow-sm">
+                AI
+              </span>
+            </motion.div>
+          </motion.div>
+        )}
+
+        {/* Bold Full-Space 2-Row Editorial Typography */}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={statement.id}
+            initial={prefersReduced ? false : { opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReduced ? undefined : { opacity: 0, y: -5 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="relative z-20 flex w-full flex-col items-center justify-center gap-6 sm:gap-7"
+          >
+            {statement.rows.map((row, rIdx) => (
+              <div
+                key={rIdx}
+                className="flex flex-wrap items-center justify-center gap-x-3.5 sm:gap-x-5"
+              >
+                {row.map((w, cIdx) => {
+                  const flatIdx = rIdx * 2 + cIdx;
+                  const isSelected = flatIdx === safeWordIdx;
+                  return (
+                    <span
+                      key={`${statement.id}-${flatIdx}`}
+                      ref={(el) => {
+                        wordRefs.current[flatIdx] = el;
+                      }}
+                      className={cn(
+                        "inline-block font-display text-[18px] sm:text-[26px] font-black uppercase leading-none tracking-[-0.02em] transition-colors duration-150 whitespace-nowrap",
+                        isSelected ? "text-[#FFE047]" : "text-white"
+                      )}
+                    >
+                      {w.text}
+                    </span>
+                  );
+                })}
+              </div>
+            ))}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+};
+
 export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
   totalPhotos,
   onJumpLatest,
@@ -95,6 +393,7 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
   const [topBeat, setTopBeat] = useState<WorkerBeat>("hunt");
   const [botBeat, setBotBeat] = useState<WorkerBeat>("hunt");
   const [statementIdx, setStatementIdx] = useState(0);
+  const [wordIdx, setWordIdx] = useState(1); // Start locked on the hero word ("SELFIE.")
   const [savedCount, setSavedCount] = useState(2);
   const [folderPulseKey, setFolderPulseKey] = useState(0);
   const [topSeq, setTopSeq] = useState(0);
@@ -106,12 +405,19 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
     setFolderPulseKey((k) => k + 1);
   };
 
-  // Rotating fun headline statements in the middle background
+  // Live Figma word-by-word stepper: snaps across every word of the statement,
+  // then advances cleanly to the next statement!
   useEffect(() => {
     if (prefersReduced) return;
     const id = window.setInterval(() => {
-      setStatementIdx((prev) => (prev + 1) % DYNAMIC_STATEMENTS.length);
-    }, 2550);
+      setWordIdx((prevWord) => {
+        if (prevWord >= 3) {
+          setStatementIdx((prevStmt) => (prevStmt + 1) % FIGMA_STATEMENTS.length);
+          return 0;
+        }
+        return prevWord + 1;
+      });
+    }, 980);
     return () => window.clearInterval(id);
   }, [prefersReduced]);
 
@@ -171,10 +477,11 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
   }, [prefersReduced]);
 
   const handleTapStage = () => {
-    setStatementIdx((prev) => (prev + 1) % DYNAMIC_STATEMENTS.length);
+    setStatementIdx((prev) => (prev + 1) % FIGMA_STATEMENTS.length);
+    setWordIdx(0);
   };
 
-  const activeStatement = DYNAMIC_STATEMENTS[statementIdx];
+  const activeStatement = FIGMA_STATEMENTS[statementIdx];
 
   return (
     <section
@@ -184,81 +491,34 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
       {/* Interactive Warm-Cream Stage */}
       <div
         onPointerDown={handleTapStage}
-        className="relative h-[340px] sm:h-[358px] w-full overflow-hidden cursor-pointer select-none touch-manipulation"
+        className="relative h-[380px] sm:h-[404px] w-full overflow-hidden cursor-pointer select-none touch-manipulation"
         style={{
           backgroundImage: "radial-gradient(rgba(24,24,27,0.08) 1px, transparent 1px)",
           backgroundSize: "18px 18px",
         }}
       >
-        {/* TOP EDGE-TO-EDGE MOVING 35MM FILM REEL (tilted -2.6°, scrolling left) */}
-        <div className="pointer-events-none absolute -left-8 -right-8 top-[6px] -rotate-[2.6deg] z-10">
+        {/* TOP EDGE-TO-EDGE MOVING 35MM FILM REEL (tilted -2.4°, scrolling left) */}
+        <div className="pointer-events-none absolute -left-8 -right-8 top-[4px] -rotate-[2.4deg] z-10">
           <MovingFilmReel frames={REEL_FRAMES_TOP} paused={Boolean(prefersReduced)} />
         </div>
 
-        {/* BOTTOM EDGE-TO-EDGE MOVING 35MM FILM REEL (tilted +2.6°, scrolling right) */}
-        <div className="pointer-events-none absolute -left-8 -right-8 bottom-[6px] rotate-[2.6deg] z-10">
+        {/* BOTTOM EDGE-TO-EDGE MOVING 35MM FILM REEL (tilted +2.4°, scrolling right) */}
+        <div className="pointer-events-none absolute -left-8 -right-8 bottom-[4px] rotate-[2.4deg] z-10">
           <MovingFilmReel frames={REEL_FRAMES_BOTTOM} reverse paused={Boolean(prefersReduced)} />
         </div>
 
-        {/* === CENTER BACKGROUND: DARK BADGE + FACE-LOCK BOUNDING-BOX TYPOGRAPHY === */}
-        <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center px-[96px] sm:px-[116px]">
-          <div className="rounded-2xl border-[1.5px] border-ink bg-[#121216]/95 px-3 py-2.5 sm:px-4 sm:py-3 shadow-[3.5px_3.5px_0_#F57E10] text-center">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeStatement.top + activeStatement.boxed}
-                initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.96 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="flex flex-col items-center gap-3"
-              >
-                <p className="font-display text-[13px] sm:text-[17px] font-bold uppercase leading-none tracking-tight text-white whitespace-nowrap">
-                  {activeStatement.top}
-                </p>
-
-                <div className="flex items-center justify-center gap-1.5 sm:gap-2">
-                  {/* Blue Figma/AI Face-Lock Bounding Box */}
-                  <span className="relative inline-block border-[1.75px] border-[#3B82F6] bg-[#3B82F6]/20 px-1.5 py-[2px] -rotate-1">
-                    <span className="absolute -top-3 -left-1 rounded-[3px] bg-[#3B82F6] px-1 py-[0.5px] font-display text-[7px] sm:text-[8px] font-bold tracking-wider text-white whitespace-nowrap">
-                      {activeStatement.tag}
-                    </span>
-                    <span className="absolute -left-1 -top-1 h-2 w-2 border-[1.5px] border-[#3B82F6] bg-white" />
-                    <span className="absolute -right-1 -top-1 h-2 w-2 border-[1.5px] border-[#3B82F6] bg-white" />
-                    <span className="absolute -bottom-1 -left-1 h-2 w-2 border-[1.5px] border-[#3B82F6] bg-white" />
-                    <span className="absolute -bottom-1 -right-1 h-2 w-2 border-[1.5px] border-[#3B82F6] bg-white" />
-                    <span className="font-display text-[13px] sm:text-[17px] font-bold uppercase leading-none text-butter whitespace-nowrap">
-                      {activeStatement.boxed}
-                    </span>
-                    {!prefersReduced && (
-                      <motion.svg
-                        viewBox="0 0 24 24"
-                        animate={{ x: [0, 4, 0], y: [0, 3, 0] }}
-                        transition={{ duration: 2.0, repeat: Infinity, ease: "easeInOut" }}
-                        className="absolute -bottom-3 -right-3 h-4 w-4 drop-shadow-[1px_1px_0_#000]"
-                      >
-                        <path
-                          d="M4 3L20 11L12.5 13L9.5 20L4 3Z"
-                          fill="#FCE38A"
-                          stroke="#18181B"
-                          strokeWidth="2.2"
-                          strokeLinejoin="round"
-                        />
-                      </motion.svg>
-                    )}
-                  </span>
-
-                  <span className="font-display text-[13px] sm:text-[17px] font-bold uppercase leading-none tracking-tight text-white whitespace-nowrap">
-                    {activeStatement.after}
-                  </span>
-                </div>
-              </motion.div>
-            </AnimatePresence>
-          </div>
+        {/* === CENTER FULL-SPACE LIVE FIGMA ARTBOARD === */}
+        <div className="pointer-events-none absolute left-[82px] right-[86px] sm:left-[104px] sm:right-[112px] top-1/2 -translate-y-1/2 z-10 flex items-center justify-center">
+          <FigmaDynamicCenterBox
+            statement={activeStatement}
+            wordIdx={wordIdx}
+            prefersReduced={Boolean(prefersReduced)}
+          />
         </div>
 
         {/* === LEFT: SOLID OPAQUE "YOUR SELFIE" REFERENCE CARD (static, scanned by Bot A!) === */}
-        <div className="pointer-events-none absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-20">
-          <div className="-rotate-3 rounded-xl border-[1.5px] border-ink bg-surface p-1 pb-2 shadow-brutal-sm w-[76px] sm:w-[88px]">
+        <div className="pointer-events-none absolute left-2 sm:left-3 top-1/2 -translate-y-1/2 z-20">
+          <div className="-rotate-3 rounded-xl border-[1.5px] border-ink bg-surface p-1 pb-1.5 shadow-brutal-sm w-[68px] sm:w-[82px]">
             <div className="relative aspect-[4/5] w-full overflow-hidden rounded-lg border border-ink bg-[#FFF1DE]">
               <img
                 src="/brand/hero/you-ref.webp"
@@ -281,34 +541,34 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
                 />
               )}
             </div>
-            <p className="mt-1 text-center font-display text-[8px] sm:text-[9px] font-bold tracking-wider text-ink">
+            <p className="mt-1 text-center font-display text-[7.5px] sm:text-[8.5px] font-bold tracking-wider text-ink">
               YOUR SELFIE
             </p>
           </div>
           {/* Small REF badge perched on corner */}
-          <span className="absolute -top-2 -right-1 rounded-full border border-ink bg-lavender px-1.5 py-[1px] font-display text-[8px] font-bold text-ink shadow-brutal-xs">
+          <span className="absolute -top-2 -right-1 rounded-full border border-ink bg-lavender px-1.5 py-[1px] font-display text-[7.5px] font-bold text-ink shadow-brutal-xs">
             REF
           </span>
         </div>
 
-        {/* === BOT A: REFERENCE SCANNER BOT (hovers beside YOUR SELFIE, glass pointing right at him!) === */}
+        {/* === BOT A: REFERENCE SCANNER BOT (perched at lower corner of YOUR SELFIE) === */}
         <motion.div
           animate={
             prefersReduced
               ? undefined
-              : { y: [-3, 4, -3], rotate: [-4, 4, -4] }
+              : { y: [-3, 3, -3], rotate: [-4, 4, -4] }
           }
           transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
-          className="pointer-events-none absolute left-[84px] sm:left-[104px] top-[56%] -translate-y-1/2 z-30"
+          className="pointer-events-none absolute left-[52px] sm:left-[68px] top-[69%] -translate-y-1/2 z-30"
         >
           <img
             src="/brand/hero/bot-mini.webp"
             alt="AI bot scanning your reference selfie"
             draggable={false}
-            className="h-[42px] sm:h-[48px] w-auto scale-x-[-1] object-contain drop-shadow-[1px_2px_0_rgba(24,24,27,0.16)]"
+            className="h-[38px] sm:h-[44px] w-auto scale-x-[-1] object-contain drop-shadow-[1px_2px_0_rgba(24,24,27,0.18)]"
           />
           {!prefersReduced && (
-            <span className="absolute left-0 top-1 h-3.5 w-3.5 rounded-full border-2 border-[#2563EB] opacity-70 animate-ping" />
+            <span className="absolute left-0 top-1 h-3 w-3 rounded-full border-2 border-[#2563EB] opacity-70 animate-ping" />
           )}
         </motion.div>
 
@@ -316,12 +576,12 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
         <motion.div
           animate={
             prefersReduced
-              ? { left: "50%", top: "26%", rotate: 0 }
+              ? { left: "50%", top: "19%", rotate: 0 }
               : topBeat === "hunt"
-              ? { left: ["34%", "56%", "46%"], top: ["27%", "25%", "27%"], rotate: [-6, 6, -3] }
+              ? { left: ["34%", "56%", "46%"], top: ["19%", "17%", "19%"], rotate: [-6, 6, -3] }
               : topBeat === "lock"
-              ? { left: "48%", top: "26%", rotate: -3, scale: 1.08 }
-              : { left: "67%", top: "42%", rotate: 10, scale: 0.96 }
+              ? { left: "48%", top: "18%", rotate: -3, scale: 1.08 }
+              : { left: "74%", top: "36%", rotate: 10, scale: 0.96 }
           }
           transition={
             topBeat === "hunt"
@@ -336,7 +596,7 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
             src="/brand/hero/bot-mini.webp"
             alt="AI bot scanning top film reel"
             draggable={false}
-            className="h-[46px] sm:h-[52px] w-auto object-contain drop-shadow-[1.5px_2.5px_0_rgba(24,24,27,0.16)]"
+            className="h-[42px] sm:h-[48px] w-auto object-contain drop-shadow-[1.5px_2.5px_0_rgba(24,24,27,0.18)]"
           />
         </motion.div>
 
@@ -344,12 +604,12 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
         <motion.div
           animate={
             prefersReduced
-              ? { left: "50%", top: "74%", rotate: 0 }
+              ? { left: "50%", top: "78%", rotate: 0 }
               : botBeat === "hunt"
-              ? { left: ["56%", "34%", "46%"], top: ["72%", "74%", "72%"], rotate: [6, -6, 3] }
+              ? { left: ["56%", "34%", "46%"], top: ["78%", "80%", "78%"], rotate: [6, -6, 3] }
               : botBeat === "lock"
-              ? { left: "49%", top: "73%", rotate: 4, scale: 1.08 }
-              : { left: "68%", top: "55%", rotate: -10, scale: 0.96 }
+              ? { left: "49%", top: "79%", rotate: 4, scale: 1.08 }
+              : { left: "73%", top: "61%", rotate: -10, scale: 0.96 }
           }
           transition={
             botBeat === "hunt"
@@ -365,7 +625,7 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
             alt="AI bot scanning bottom film reel"
             draggable={false}
             style={{ filter: "hue-rotate(-75deg) saturate(1.1)" }}
-            className="h-[46px] sm:h-[52px] w-auto object-contain drop-shadow-[1.5px_2.5px_0_rgba(24,24,27,0.16)]"
+            className="h-[42px] sm:h-[48px] w-auto object-contain drop-shadow-[1.5px_2.5px_0_rgba(24,24,27,0.18)]"
           />
         </motion.div>
 
@@ -374,11 +634,11 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
           {(topBeat === "lock" || topBeat === "carry") && !prefersReduced && (
             <motion.div
               key={`top-drag-${topSeq}`}
-              initial={{ left: "52%", top: "14%", scale: 0.65, rotate: -6, opacity: 0 }}
+              initial={{ left: "52%", top: "13%", scale: 0.65, rotate: -6, opacity: 0 }}
               animate={
                 topBeat === "lock"
-                  ? { left: "56%", top: "21%", scale: 0.95, rotate: 0, opacity: 1 }
-                  : { left: "79%", top: "46%", scale: 0.56, rotate: 8, opacity: 1 }
+                  ? { left: "56%", top: "19%", scale: 0.92, rotate: 0, opacity: 1 }
+                  : { left: "82%", top: "46%", scale: 0.54, rotate: 8, opacity: 1 }
               }
               exit={{ scale: 0.15, opacity: 0 }}
               transition={{ duration: topBeat === "carry" ? 1.0 : 0.3, ease: [0.22, 1, 0.36, 1] }}
@@ -387,7 +647,7 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
               <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border-[1.25px] border-ink bg-butter px-2 py-[1px] font-display text-[9px] font-bold text-ink shadow-brutal-xs">
                 98% MATCH
               </span>
-              <div className="relative h-[54px] w-[82px] overflow-hidden rounded-lg border-[2px] border-[#2563EB] bg-cream shadow-brutal">
+              <div className="relative h-[50px] w-[76px] overflow-hidden rounded-lg border-[2px] border-[#2563EB] bg-cream shadow-brutal">
                 <img
                   src="/brand/hero/frame-match-1.webp"
                   alt="Matched top reel photo"
@@ -409,11 +669,11 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
           {(botBeat === "lock" || botBeat === "carry") && !prefersReduced && (
             <motion.div
               key={`bot-drag-${botSeq}`}
-              initial={{ left: "52%", top: "85%", scale: 0.65, rotate: 6, opacity: 0 }}
+              initial={{ left: "52%", top: "87%", scale: 0.65, rotate: 6, opacity: 0 }}
               animate={
                 botBeat === "lock"
-                  ? { left: "57%", top: "77%", scale: 0.95, rotate: 0, opacity: 1 }
-                  : { left: "80%", top: "53%", scale: 0.56, rotate: -8, opacity: 1 }
+                  ? { left: "57%", top: "80%", scale: 0.92, rotate: 0, opacity: 1 }
+                  : { left: "83%", top: "53%", scale: 0.54, rotate: -8, opacity: 1 }
               }
               exit={{ scale: 0.15, opacity: 0 }}
               transition={{ duration: botBeat === "carry" ? 1.0 : 0.3, ease: [0.22, 1, 0.36, 1] }}
@@ -422,7 +682,7 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
               <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border-[1.25px] border-ink bg-mint px-2 py-[1px] font-display text-[9px] font-bold text-ink shadow-brutal-xs">
                 97% MATCH
               </span>
-              <div className="relative h-[54px] w-[82px] overflow-hidden rounded-lg border-[2px] border-[#2563EB] bg-cream shadow-brutal">
+              <div className="relative h-[50px] w-[76px] overflow-hidden rounded-lg border-[2px] border-[#2563EB] bg-cream shadow-brutal">
                 <img
                   src="/brand/hero/frame-match-2.webp"
                   alt="Matched bottom reel photo"
@@ -448,7 +708,7 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
               : { scale: 1 }
           }
           transition={{ duration: 0.4, ease: "easeOut" }}
-          className="pointer-events-none absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center"
+          className="pointer-events-none absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center"
         >
           <AnimatePresence>
             {folderPulseKey > 0 && (
@@ -469,7 +729,7 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
             {savedCount}
           </span>
 
-          <div className="relative h-[70px] w-[86px] sm:h-[78px] sm:w-[96px]">
+          <div className="relative h-[64px] w-[76px] sm:h-[74px] sm:w-[92px]">
             <svg viewBox="0 0 100 80" className="absolute inset-0 h-full w-full" aria-hidden="true">
               <path
                 d="M6 18C6 14 9 11 13 11H35L42 19H87C91 19 94 22 94 26V67C94 71 91 74 87 74H13C9 74 6 71 6 67V18Z"
@@ -479,10 +739,10 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
                 strokeLinejoin="round"
               />
             </svg>
-            <div className="absolute left-2.5 top-1.5 h-7 w-10 -rotate-6 overflow-hidden rounded-[4px] border-[1.5px] border-ink bg-cream shadow-sm">
+            <div className="absolute left-2 top-1.5 h-6 w-9 -rotate-6 overflow-hidden rounded-[4px] border-[1.5px] border-ink bg-cream shadow-sm">
               <img src="/brand/hero/frame-match-1.webp" alt="" className="h-full w-full object-cover" />
             </div>
-            <div className="absolute right-2.5 top-1 h-7 w-10 rotate-6 overflow-hidden rounded-[4px] border-[1.5px] border-ink bg-cream shadow-sm">
+            <div className="absolute right-2 top-1 h-6 w-9 rotate-6 overflow-hidden rounded-[4px] border-[1.5px] border-ink bg-cream shadow-sm">
               <img src="/brand/hero/frame-match-2.webp" alt="" className="h-full w-full object-cover" />
             </div>
             <svg viewBox="0 0 100 80" className="absolute inset-0 h-full w-full" aria-label="My Photos folder">

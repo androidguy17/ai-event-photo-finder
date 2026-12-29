@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { ArrowRight, Calendar, Lock, ShieldCheck, Sparkles } from "lucide-react";
 import {
   fetchEventHighlights,
@@ -8,6 +8,7 @@ import {
   type PublicEvent,
 } from "../api";
 import { BrandMark } from "../components/BrandMark";
+import { MotionBackdrop } from "../components/MotionBackdrop";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Skeleton } from "../components/ui/skeleton";
@@ -17,11 +18,14 @@ interface HomePageProps {
   onNavigate: (to: string) => void;
 }
 
-const TILE_PALETTES = [
-  "bg-butter",
-  "bg-lavender",
-  "bg-mint",
-  "bg-peach",
+const TILE_PALETTES = ["bg-butter", "bg-lavender", "bg-mint", "bg-peach"];
+const ROTATING_WORDS = ["seconds.", "one tap.", "full HD."];
+const TICKER_PHRASES = [
+  "BITSOM CAMPUS SNAPS",
+  "FLASH A SELFIE",
+  "SAVE DIRECT TO GALLERY",
+  "NO ZIP NEEDED",
+  "FULL HD PHOTOS",
 ];
 
 function fallbackEmoji(title: string, idx: number): string {
@@ -39,6 +43,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const [events, setEvents] = useState<PublicEvent[]>([]);
   const [highlights, setHighlights] = useState<HighlightPhoto[]>([]);
   const [loading, setLoading] = useState(true);
+  const [wordIdx, setWordIdx] = useState(0);
 
   useEffect(() => {
     document.title = "BITSnap — BITSoM Event Photo Finder";
@@ -53,25 +58,37 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setWordIdx((prev) => (prev + 1) % ROTATING_WORDS.length);
+    }, 2600);
+    return () => window.clearInterval(id);
+  }, []);
+
   const totalPhotos = useMemo(
     () => events.reduce((acc, ev) => acc + (ev.photo_count || 0), 0),
     [events]
   );
 
-  // Duplicate highlights list for a seamless infinite CSS marquee loop
   const marqueeItems = useMemo(() => {
     if (highlights.length === 0) return [];
     const base = highlights.length < 5 ? [...highlights, ...highlights, ...highlights] : highlights;
     return [...base, ...base];
   }, [highlights]);
 
+  const tickerLoop = useMemo(() => [...TICKER_PHRASES, ...TICKER_PHRASES], []);
+
   return (
-    <div className="min-h-dvh flex flex-col bg-paper overflow-x-clip">
-      <main className="mx-auto w-full max-w-[540px] flex-1 px-4 pt-safe pb-12 space-y-4">
+    <div className="relative min-h-dvh flex flex-col bg-paper overflow-x-clip">
+      <MotionBackdrop />
+
+      <main className="relative z-10 mx-auto w-full max-w-[540px] flex-1 px-4 pt-safe pb-12 space-y-4">
         {/* Top Bar */}
         <header className="flex items-center justify-between gap-2 pt-1">
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.97 }}
             onClick={() => onNavigate("/")}
             className="inline-flex min-h-[44px] items-center gap-2.5 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
           >
@@ -84,7 +101,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                 BITSoM Campus Snaps
               </span>
             </div>
-          </button>
+          </motion.button>
 
           <div className="flex items-center gap-1.5">
             {totalPhotos > 0 && (
@@ -93,33 +110,28 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                 {totalPhotos.toLocaleString()} snaps
               </Badge>
             )}
-            <Button
-              variant="soft"
-              size="sm"
-              onClick={() => onNavigate("/admin")}
-            >
+            <Button variant="soft" size="sm" onClick={() => onNavigate("/admin")}>
               <Lock className="h-3 w-3" />
               <span>Admin</span>
             </Button>
           </div>
         </header>
 
-        {/* Playful Animated Hero Banner with Floating Stickers */}
+        {/* Playful Animated Hero Banner with Camera-Flash Sweep & Rotating Pill */}
         <motion.section
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          initial={{ opacity: 0, y: 14, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ type: "spring", stiffness: 280, damping: 24 }}
           className="relative"
         >
           <div className="overflow-hidden rounded-2xl border-[1.5px] border-ink bg-surface shadow-brutal-lg">
-            <div className="relative aspect-[2/1] w-full overflow-hidden bg-cream">
+            <div className="hero-flash-sweep relative aspect-[2/1] w-full overflow-hidden bg-cream">
               <img
                 src="/brand/hero-bitsom.webp"
                 alt="BITSoM students taking a selfie together on campus"
                 className="h-full w-full object-cover object-center"
               />
-              {/* Bottom crisp gradient for overlaid punchline */}
-              <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-ink/80 via-ink/35 to-transparent" />
+              <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-ink/85 via-ink/40 to-transparent" />
 
               {/* Top-left live pill */}
               <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full border-[1.25px] border-ink bg-butter px-2.5 py-1 font-display text-[11px] font-bold text-ink shadow-brutal-xs">
@@ -127,35 +139,72 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                 LIVE AT BITSOM
               </span>
 
-              {/* Hero punchline right over the visual */}
-              <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-2">
-                <h1 className="font-display text-2xl sm:text-[1.75rem] font-bold leading-none text-white drop-shadow-[0_2px_0_rgba(24,24,27,0.9)]">
-                  Spot yourself in seconds.
+              {/* Punchline + Rotating Pill Word */}
+              <div className="absolute inset-x-3 bottom-3 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <h1 className="font-display text-xl sm:text-[1.6rem] font-bold leading-none text-white drop-shadow-[0_2px_0_rgba(24,24,27,0.95)]">
+                  Spot yourself in
                 </h1>
+                <span className="relative inline-flex h-8 min-w-[108px] items-center justify-center overflow-hidden rounded-full border-[1.5px] border-ink bg-butter px-3 shadow-brutal-xs">
+                  <AnimatePresence mode="wait">
+                    <motion.span
+                      key={ROTATING_WORDS[wordIdx]}
+                      initial={{ y: 16, opacity: 0 }}
+                      animate={{ y: 0, opacity: 1 }}
+                      exit={{ y: -16, opacity: 0 }}
+                      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                      className="font-display text-base sm:text-lg font-bold leading-none text-ink"
+                    >
+                      {ROTATING_WORDS[wordIdx]}
+                    </motion.span>
+                  </AnimatePresence>
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Playful bobbing stickers */}
-          <span
-            aria-hidden="true"
-            className="animate-float pointer-events-none absolute -right-2 -top-3 flex h-10 w-10 items-center justify-center rounded-xl border-[1.5px] border-ink bg-lavender text-lg shadow-brutal-sm"
+          {/* Interactive bouncing stickers */}
+          <motion.button
+            type="button"
+            aria-label="Campus snaps camera sticker"
+            whileHover={{ scale: 1.2, rotate: 12 }}
+            whileTap={{ scale: 0.85, rotate: -15 }}
+            onClick={() => events[0] && onNavigate(`/e/${encodeURIComponent(events[0].slug)}`)}
+            className="animate-float absolute -right-2 -top-3 flex h-10 w-10 items-center justify-center rounded-xl border-[1.5px] border-ink bg-lavender text-lg shadow-brutal-sm"
           >
             📸
-          </span>
-          <span
-            aria-hidden="true"
-            className="animate-float-delay pointer-events-none absolute -left-2 bottom-10 flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-ink bg-mint text-sm shadow-brutal-xs"
+          </motion.button>
+          <motion.button
+            type="button"
+            aria-label="Sparkle sticker"
+            whileHover={{ scale: 1.25, rotate: -14 }}
+            whileTap={{ scale: 0.85, rotate: 16 }}
+            onClick={() => setWordIdx((prev) => (prev + 1) % ROTATING_WORDS.length)}
+            className="animate-float-delay absolute -left-2 bottom-10 flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-ink bg-mint text-sm shadow-brutal-xs"
           >
             ✨
-          </span>
+          </motion.button>
         </motion.section>
 
-        {/* Live Animated Polaroid Filmstrip Marquee (replaces boring 3-step instructions!) */}
+        {/* Opposite-direction Kinetic Ticker Ribbon */}
+        <div
+          aria-hidden="true"
+          className="marquee-wrap -mx-4 overflow-hidden border-y-[1.5px] border-ink bg-butter py-1.5"
+        >
+          <div className="animate-marquee-reverse gap-5 px-4 font-display text-[11px] font-bold tracking-wider text-ink">
+            {tickerLoop.map((phrase, idx) => (
+              <span key={`${phrase}-${idx}`} className="inline-flex items-center gap-5 whitespace-nowrap">
+                <span>✦</span>
+                <span>{phrase}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Live Animated Polaroid Filmstrip Marquee */}
         {marqueeItems.length > 0 && (
           <section
             aria-label="Recent campus snaps"
-            className="marquee-wrap -mx-4 overflow-hidden py-2"
+            className="marquee-wrap -mx-4 overflow-hidden py-1.5"
           >
             <div className="animate-marquee gap-3 px-4">
               {marqueeItems.map((item, idx) => (
@@ -186,11 +235,11 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           </section>
         )}
 
-        {/* Vibrant Campus Events Bento Card */}
+        {/* Vibrant Campus Events Bento Card with Spring Stagger */}
         <motion.section
-          initial={{ opacity: 0, y: 10 }}
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.28, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
           className="brutal-card p-4 sm:p-5 space-y-3.5"
         >
           <div className="flex items-center justify-between gap-2">
@@ -236,13 +285,22 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                 const tileColor = TILE_PALETTES[idx % TILE_PALETTES.length];
                 const displayEmoji = ev.emoji || fallbackEmoji(ev.title, idx);
                 return (
-                  <button
+                  <motion.button
                     key={ev.slug}
                     type="button"
+                    initial={{ opacity: 0, y: 14, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{
+                      type: "spring",
+                      stiffness: 340,
+                      damping: 26,
+                      delay: Math.min(idx * 0.06, 0.3),
+                    }}
+                    whileHover={{ y: -2 }}
+                    whileTap={{ scale: 0.99 }}
                     onClick={() => onNavigate(`/e/${encodeURIComponent(ev.slug)}`)}
-                    className="group flex w-full items-center gap-3 rounded-2xl border-[1.5px] border-ink bg-paper p-3 text-left shadow-brutal-sm transition-[transform,box-shadow,background-color] duration-150 hover:-translate-y-0.5 hover:bg-surface hover:shadow-brutal active:translate-x-[2px] active:translate-y-[2px] active:shadow-brutal-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+                    className="group flex w-full items-center gap-3 rounded-2xl border-[1.5px] border-ink bg-paper p-3 text-left shadow-brutal-sm transition-colors duration-150 hover:bg-surface hover:shadow-brutal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
                   >
-                    {/* Custom Cover Image OR Tilted Pastel Emoji Tile */}
                     {ev.cover_url ? (
                       <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border-[1.5px] border-ink bg-surface shadow-brutal-xs transition-transform duration-150 group-hover:rotate-0 -rotate-2">
                         <img
@@ -283,7 +341,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-[1.5px] border-ink bg-butter shadow-brutal-xs transition-transform duration-150 group-hover:translate-x-0.5 group-hover:bg-butter-hover">
                       <ArrowRight className="h-4 w-4 text-ink" />
                     </span>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>

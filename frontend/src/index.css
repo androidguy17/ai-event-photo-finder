@@ -196,6 +196,50 @@
   }
 }
 
+@keyframes marqueeReverse {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes shimmerSweep {
+  0%, 72% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+  78% {
+    opacity: 0.45;
+  }
+  92% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(240%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes spinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes scanBeam {
+  0%, 100% {
+    top: 6%;
+  }
+  50% {
+    top: 86%;
+  }
+}
+
 .animate-fade-in {
   animation: fadeSlideIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -206,7 +250,14 @@
   animation: marqueeScroll 28s linear infinite;
 }
 
-.marquee-wrap:hover .animate-marquee {
+.animate-marquee-reverse {
+  display: flex;
+  width: max-content;
+  animation: marqueeReverse 26s linear infinite;
+}
+
+.marquee-wrap:hover .animate-marquee,
+.marquee-wrap:hover .animate-marquee-reverse {
   animation-play-state: paused;
 }
 
@@ -216,6 +267,29 @@
 
 .animate-float-delay {
   animation: floatBob 4.2s ease-in-out 0.8s infinite;
+}
+
+.animate-spin-slow {
+  animation: spinSlow 18s linear infinite;
+}
+
+.animate-scan-beam {
+  animation: scanBeam 1.35s ease-in-out infinite;
+}
+
+.hero-flash-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.65),
+    transparent
+  );
+  animation: shimmerSweep 5.2s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

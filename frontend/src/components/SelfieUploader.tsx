@@ -15,6 +15,7 @@ interface SelfieUploaderProps {
   items: SelfieItem[];
   maxSelfies?: number;
   disabled?: boolean;
+  scanning?: boolean;
   onAddFiles: (files: File[]) => void;
   onRemove: (id: string) => void;
   openPickerRef?: React.MutableRefObject<(() => void) | null>;
@@ -53,6 +54,7 @@ export const SelfieUploader: React.FC<SelfieUploaderProps> = ({
   items,
   maxSelfies = 3,
   disabled = false,
+  scanning = false,
   onAddFiles,
   onRemove,
   openPickerRef,
@@ -168,6 +170,18 @@ export const SelfieUploader: React.FC<SelfieUploaderProps> = ({
                         alt={`Uploaded selfie ${idx + 1}`}
                         className="h-full w-full object-cover object-[50%_20%]"
                       />
+                      {scanning && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 bg-ink/15"
+                        >
+                          <div className="animate-scan-beam absolute inset-x-1 h-1 rounded-full bg-butter shadow-[0_0_12px_#FCE38A,0_0_4px_#18181B]" />
+                          <span className="absolute left-1.5 top-1.5 h-3 w-3 rounded-tl border-l-2 border-t-2 border-butter" />
+                          <span className="absolute right-1.5 top-1.5 h-3 w-3 rounded-tr border-r-2 border-t-2 border-butter" />
+                          <span className="absolute bottom-1.5 left-1.5 h-3 w-3 rounded-bl border-b-2 border-l-2 border-butter" />
+                          <span className="absolute bottom-1.5 right-1.5 h-3 w-3 rounded-br border-b-2 border-r-2 border-butter" />
+                        </div>
+                      )}
                       <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-full border border-ink bg-butter px-1.5 py-0.5 text-[10px] font-bold text-ink">
                         #{idx + 1}
                       </span>

@@ -418,6 +418,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
               items={selfies}
               maxSelfies={maxSelfies}
               disabled={searching}
+              scanning={searching}
               onAddFiles={handleAddFiles}
               onRemove={handleRemoveSelfie}
               openPickerRef={openPickerRef}

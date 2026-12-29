@@ -21,15 +21,6 @@ interface HomePageProps {
 
 const TILE_PALETTES = ["bg-butter", "bg-lavender", "bg-mint", "bg-peach"];
 
-const RIBBON_ITEMS: { text: string; highlight?: boolean }[] = [
-  { text: "FLASH A SELFIE", highlight: true },
-  { text: "FULL HD PHOTOS" },
-  { text: "NO ZIP NEEDED", highlight: true },
-  { text: "BITSOM CAMPUS SNAPS" },
-  { text: "DIRECT TO GALLERY", highlight: true },
-  { text: "INSTANT FACE-LOCK" },
-];
-
 function fallbackEmoji(title: string, idx: number): string {
   const low = title.toLowerCase();
   if (low.includes("film") || low.includes("movie") || low.includes("shaam")) return "🎬";
@@ -47,7 +38,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    document.title = "BITSnap — BITSoM Event Photo Finder";
+    document.title = "youFinder — BITSoM Event Photo Finder";
     Promise.all([
       fetchPublicEvents().catch(() => [] as PublicEvent[]),
       fetchEventHighlights(12).catch(() => [] as HighlightPhoto[]),
@@ -64,40 +55,46 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
     [events]
   );
 
-  const ribbonLoop = useMemo(() => [...RIBBON_ITEMS, ...RIBBON_ITEMS], []);
-
   return (
     <div className="relative min-h-dvh flex flex-col overflow-x-clip">
-      <MotionBackdrop highlights={highlights} />
+      {/* Full-Width Top Navigation Bar with Centered youFinder Logo */}
+      <header className="relative z-20 mx-auto grid w-full max-w-[1400px] grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 sm:px-6 lg:px-8 pt-safe pb-3">
+        {/* Left spacer to keep logo dead-center */}
+        <div aria-hidden="true" />
 
-      <main className="relative z-10 mx-auto flex w-full max-w-[540px] flex-1 flex-col px-4 pt-safe pb-8 space-y-5">
-        {/* Top Bar with subtle paper pill backing so logo stays crisp over diagonal Polaroids */}
-        <header className="flex items-center justify-between gap-2 pt-1">
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={() => onNavigate("/")}
-            className="inline-flex min-h-[44px] items-center gap-2.5 rounded-2xl border-[1.5px] border-ink/85 bg-[#FAF8F3]/95 px-2.5 py-1.5 text-left shadow-brutal-xs backdrop-blur-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-          >
-            <BrandMark className="h-9 w-9 shrink-0 rounded-xl shadow-brutal-xs" />
-            <div className="min-w-0 leading-tight pr-1">
-              <span className="block font-display text-lg font-bold tracking-tight text-ink">
-                BITSnap
+        {/* Centered youFinder Brand Pill */}
+        <motion.button
+          type="button"
+          whileHover={{ scale: 1.03, y: -1 }}
+          whileTap={{ scale: 0.97 }}
+          onClick={() => onNavigate("/")}
+          className="inline-flex min-h-[48px] items-center gap-2.5 rounded-2xl border-[2px] border-ink bg-[#FFFDF7] px-3.5 py-1.5 text-left shadow-[3px_3px_0_#18181B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+        >
+          <BrandMark className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-xl shadow-[2px_2px_0_#18181B]" />
+          <div className="min-w-0 leading-none pr-1">
+            <span className="flex items-baseline font-display text-xl sm:text-[22px] font-black tracking-tight text-ink">
+              <span>you</span>
+              <span className="ml-[1px] rounded-md bg-[#FFE047] px-1.5 py-[1px] text-ink border-[1.25px] border-ink/90 shadow-[1.5px_1.5px_0_#18181B]">
+                Finder
               </span>
-              <span className="block text-[11px] font-medium text-muted">
-                BITSoM Campus Snaps
-              </span>
-            </div>
-          </motion.button>
+            </span>
+            <span className="mt-1 block text-[10px] sm:text-[11px] font-bold tracking-wide text-muted">
+              BITSoM Campus Snaps
+            </span>
+          </div>
+        </motion.button>
 
+        {/* Right-aligned Admin button */}
+        <div className="flex justify-end">
           <Button variant="soft" size="sm" onClick={() => onNavigate("/admin")}>
             <Lock className="h-3 w-3" />
             <span>Admin</span>
           </Button>
-        </header>
+        </div>
+      </header>
 
-        {/* Approved Top Hero: 35mm Film-Reel + 3-Bot Squad + Dark Face-Lock Box */}
+      {/* Full-Screen Edge-to-Edge Hero (Mobile + Desktop) */}
+      <div className="relative z-20 w-full">
         <SnapPipelineHero
           highlights={highlights}
           totalPhotos={totalPhotos}
@@ -107,35 +104,14 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
               : undefined
           }
         />
+      </div>
 
-        {/* Bold Highlighting Single-Row Sparkle Ribbon (edge-to-edge on mobile, framed brutalist bar on desktop) */}
-        <div
-          aria-hidden="true"
-          className="marquee-wrap -mx-4 sm:mx-0 overflow-hidden border-y-[2.5px] sm:border-[2.5px] sm:rounded-2xl border-ink bg-[#FFE047] py-2.5 shadow-[0_4px_0_#18181B] sm:shadow-[4px_4px_0_#18181B]"
-        >
-          <div
-            className="animate-marquee items-center gap-5 px-4 font-display text-[13px] font-black uppercase tracking-[0.12em] text-ink"
-            style={{ animationDuration: "22s" }}
-          >
-            {ribbonLoop.map((item, idx) => (
-              <span
-                key={`r-${idx}`}
-                className="inline-flex items-center gap-5 whitespace-nowrap"
-              >
-                {item.highlight ? (
-                  <span className="rounded-md bg-ink px-2.5 py-0.5 text-[#FFE047] shadow-[1.5px_1.5px_0_rgba(24,24,27,0.25)]">
-                    {item.text}
-                  </span>
-                ) : (
-                  <span className="font-black text-ink">{item.text}</span>
-                )}
-                <span className="text-[15px] leading-none text-[#E85D04]">✦</span>
-              </span>
-            ))}
-          </div>
-        </div>
+      {/* Lower Editorial Gallery Section with Left/Right Polaroid Cascades & Lower Clothesline */}
+      <div className="relative flex-1 flex flex-col overflow-hidden">
+        <MotionBackdrop highlights={highlights} />
 
-        {/* High-Visibility Standout Event Selection Card */}
+        <main className="relative z-10 mx-auto flex w-full max-w-[560px] flex-1 flex-col px-4 pt-8 sm:pt-12 pb-8 space-y-6">
+          {/* High-Visibility Standout Event Selection Card */}
         <motion.section
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -289,10 +265,11 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
             Testing mode · Search selfies logged
           </span>
           <span className="rounded-full border-[1.5px] border-ink/80 bg-[#FAF8F3]/95 px-2.5 py-1 text-[11px] font-bold text-ink shadow-brutal-xs">
-            BITSnap · BITSoM Mumbai
+            youFinder · BITSoM Mumbai
           </span>
         </footer>
-      </main>
+        </main>
+      </div>
     </div>
   );
 };

@@ -42,7 +42,7 @@ def _parse_bool(value: str | None, default: bool = False) -> bool:
 
 @dataclass
 class Settings:
-    app_name: str = "BITSnap"
+    app_name: str = "youFinder"
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", "/app/data")))
     db_path: Path = field(init=False)
     frontend_dist: Path = field(
@@ -93,7 +93,10 @@ class Settings:
 
     # Indexing & streaming limits
     index_concurrency: int = field(
-        default_factory=lambda: max(1, int(os.getenv("INDEX_CONCURRENCY", "2")))
+        default_factory=lambda: max(1, int(os.getenv("INDEX_CONCURRENCY", "6")))
+    )
+    index_use_preview: bool = field(
+        default_factory=lambda: _parse_bool(os.getenv("INDEX_USE_PREVIEW"), default=True)
     )
     max_zip_upload_mb: int = field(
         default_factory=lambda: int(os.getenv("MAX_ZIP_UPLOAD_MB", "1024"))

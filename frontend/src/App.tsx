@@ -67,11 +67,11 @@ export function App() {
 
   useEffect(() => {
     if (isAdmin) {
-      document.title = "BITSnap Admin — BITSoM";
+      document.title = "youFinder Admin — BITSoM";
     } else if (isHome) {
-      document.title = "BITSnap — BITSoM Event Photo Finder";
+      document.title = "youFinder — BITSoM Event Photo Finder";
     } else if (!eventMatch) {
-      document.title = "Page not found — BITSnap";
+      document.title = "Page not found — youFinder";
     }
   }, [pathname, isAdmin, isHome, eventMatch]);
 

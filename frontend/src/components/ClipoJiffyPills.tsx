@@ -36,7 +36,7 @@ export const ClipoJiffyPills: React.FC<ClipoJiffyPillsProps> = ({ totalPhotos })
 
   return (
     <section
-      aria-label="How BITSnap finds your photos in a jiffy"
+      aria-label="How youFinder finds your photos in a jiffy"
       className="brutal-card p-4 sm:p-5 space-y-4"
     >
       <div className="flex items-center justify-between gap-2">

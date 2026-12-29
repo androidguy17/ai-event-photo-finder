@@ -28,7 +28,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
         <BrandMark className="h-10 w-10 rounded-xl shadow-brutal-sm" />
         <div>
           <h1 className="font-display text-2xl font-bold leading-tight text-ink">
-            BITSnap Admin
+            youFinder Admin
           </h1>
           <p className="text-xs font-medium text-muted">BITSoM events, analytics &amp; scans</p>
         </div>

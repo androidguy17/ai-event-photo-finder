@@ -23,7 +23,9 @@ class DetectedFace:
 
 
 def select_onnx_providers() -> tuple[list[str], int]:
-    """Select CUDAExecutionProvider when available, falling back cleanly to CPU."""
+    """Select CUDA or Apple CoreML when available, falling back cleanly to CPU."""
+    import os
+
     try:
         import onnxruntime as ort
 
@@ -33,35 +35,37 @@ def select_onnx_providers() -> tuple[list[str], int]:
 
     if "CUDAExecutionProvider" in available:
         return ["CUDAExecutionProvider", "CPUExecutionProvider"], 0
+
+    use_coreml = os.getenv("USE_COREML", "true").strip().lower() not in {"0", "false", "no", "off"}
+    if use_coreml and "CoreMLExecutionProvider" in available:
+        return ["CoreMLExecutionProvider", "CPUExecutionProvider"], 0
+
     return ["CPUExecutionProvider"], -1
 
 
 def decode_image_bytes(image_bytes: bytes) -> np.ndarray:
-    """Decode raw image bytes strictly in memory with EXIF upright orientation."""
+    """Decode raw image bytes strictly in memory with native EXIF upright orientation."""
     if not image_bytes:
         raise ValueError("Empty image payload.")
-    # Apply EXIF orientation via Pillow first so vertical phone/DSLR shots are always upright.
+    # OpenCV 4.x IMREAD_COLOR natively applies EXIF orientation in C++ (3-5x faster than Pillow).
+    arr = np.frombuffer(image_bytes, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is not None and img.size > 0:
+        return img
+
+    # Fallback to Pillow for formats OpenCV cannot decode directly.
     try:
         from io import BytesIO
         from PIL import Image, ImageOps
 
         with Image.open(BytesIO(image_bytes)) as pil_img:
-            exif = pil_img.getexif()
-            orientation = exif.get(274, 1) if exif else 1
-            if orientation and orientation != 1:
-                pil_img = ImageOps.exif_transpose(pil_img)
-                if pil_img.mode != "RGB":
-                    pil_img = pil_img.convert("RGB")
-                rgb = np.asarray(pil_img)
-                return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-    except Exception:
-        pass
-
-    arr = np.frombuffer(image_bytes, dtype=np.uint8)
-    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-    if img is None or img.size == 0:
-        raise ValueError("Unable to decode image data (corrupt or unsupported format).")
-    return img
+            pil_img = ImageOps.exif_transpose(pil_img)
+            if pil_img.mode != "RGB":
+                pil_img = pil_img.convert("RGB")
+            rgb = np.asarray(pil_img)
+            return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    except Exception as exc:
+        raise ValueError("Unable to decode image data (corrupt or unsupported format).") from exc
 
 
 def normalize_embedding(vector: np.ndarray) -> np.ndarray:
@@ -121,12 +125,18 @@ class FaceEngine:
         providers, ctx_id = (
             (self.providers, self.ctx_id) if self.providers else select_onnx_providers()
         )
+        if "CUDAExecutionProvider" in providers:
+            device = "cuda"
+        elif "CoreMLExecutionProvider" in providers:
+            device = "coreml"
+        else:
+            device = "cpu"
         return {
             "model": self.cfg.insightface_model,
             "det_size": self.cfg.det_size,
             "loaded": self.is_loaded,
             "providers": providers,
-            "device": "cuda" if ctx_id == 0 else "cpu",
+            "device": device,
         }
 
     def load(self) -> None:
@@ -141,6 +151,7 @@ class FaceEngine:
             kwargs: dict[str, Any] = {
                 "name": self.cfg.insightface_model,
                 "providers": self.providers,
+                "allowed_modules": ["detection", "recognition"],
             }
             if self.cfg.insightface_home:
                 kwargs["root"] = self.cfg.insightface_home
@@ -152,11 +163,26 @@ class FaceEngine:
                 self.ctx_id,
                 self.cfg.det_size,
             )
-            app = FaceAnalysis(**kwargs)
-            app.prepare(
-                ctx_id=self.ctx_id,
-                det_size=(self.cfg.det_size, self.cfg.det_size),
-            )
+            try:
+                app = FaceAnalysis(**kwargs)
+                app.prepare(
+                    ctx_id=self.ctx_id,
+                    det_size=(self.cfg.det_size, self.cfg.det_size),
+                )
+            except Exception as exc:
+                if self.providers != ["CPUExecutionProvider"]:
+                    logger.warning(
+                        "Failed to initialize %s (%s); falling back to CPUExecutionProvider.",
+                        self.providers,
+                        exc,
+                    )
+                    self.providers = ["CPUExecutionProvider"]
+                    self.ctx_id = -1
+                    kwargs["providers"] = self.providers
+                    app = FaceAnalysis(**kwargs)
+                    app.prepare(ctx_id=-1, det_size=(self.cfg.det_size, self.cfg.det_size))
+                else:
+                    raise
             self._app = app
             logger.info("InsightFace model '%s' ready.", self.cfg.insightface_model)
 

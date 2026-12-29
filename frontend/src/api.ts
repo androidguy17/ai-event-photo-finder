@@ -414,7 +414,7 @@ export async function savePhotosToGallery(
       try {
         await navigator.share({
           files: batch,
-          title: `BITSnap Photos (${batch.length})`,
+          title: `youFinder Photos (${batch.length})`,
         });
         savedCount += batch.length;
       } catch (err: any) {

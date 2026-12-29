@@ -315,6 +315,10 @@ async def enumerate_sharepoint_folder_with_session(
                             f"{site_url}/_api/web/GetFileByServerRelativePath("
                             f"decodedurl='{quote(rel.replace(chr(39), chr(39)*2), safe='/')}')/$value"
                         )
+                        preview_url = (
+                            f"{site_url}/_layouts/15/getpreview.ashx"
+                            f"?path={quote(rel, safe='/')}&resolution=6"
+                        )
                         open_url = f"{origin}{quote(rel, safe='/')}"
                         candidates.append(
                             PhotoCandidate(
@@ -322,6 +326,7 @@ async def enumerate_sharepoint_folder_with_session(
                                 filename=name,
                                 download_url=dl_url,
                                 open_url=open_url,
+                                preview_url=preview_url,
                                 source_type="http",
                                 size_bytes=int(f.get("Length", 0) or 0),
                                 source_meta={"requires_session": True},

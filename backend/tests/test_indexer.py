@@ -81,3 +81,95 @@ def test_make_webp_thumbnail_resizes_large_image():
     thumb, orig_w, orig_h = make_webp_thumbnail(large_jpeg, max_width=320, quality=75)
     assert (orig_w, orig_h) == (2400, 1600)
     assert len(thumb) < 25 * 1024
+
+
+def test_preview_url_used_when_high_res_and_falls_back_when_small_or_html(
+    test_db, test_settings, fake_engine, monkeypatch
+):
+    """High-res preview skips full-res download; small/HTML/error previews fall back safely."""
+    import httpx
+
+    event = test_db.create_event(slug="preview-test", title="Preview Test")
+    job = test_db.create_job(event["id"])
+    indexer = PhotoIndexer(test_db, fake_engine, test_settings)
+
+    high_res_preview = make_jpeg_bytes(color=(30, 60, 90), size=(1600, 1200))
+    tiny_preview = make_jpeg_bytes(color=(30, 60, 90), size=(400, 300))
+    full_res_original = make_jpeg_bytes(color=(50, 100, 150), size=(2400, 1600))
+
+    requested_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested_urls.append(url)
+        if url == "https://sp.test/preview/good.jpg":
+            return httpx.Response(200, content=high_res_preview, headers={"content-type": "image/jpeg"})
+        if url == "https://sp.test/preview/tiny.jpg":
+            return httpx.Response(200, content=tiny_preview, headers={"content-type": "image/jpeg"})
+        if url == "https://sp.test/preview/html.jpg":
+            return httpx.Response(200, content=b"<html>Sign in</html>", headers={"content-type": "text/html"})
+        if url.startswith("https://sp.test/full/"):
+            return httpx.Response(200, content=full_res_original, headers={"content-type": "image/jpeg"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.Client
+
+    def patched_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", patched_client)
+
+    candidates = [
+        PhotoCandidate(
+            source_key="sp:/good.jpg",
+            filename="good.jpg",
+            download_url="https://sp.test/full/good.jpg",
+            open_url="https://sp.test/open/good.jpg",
+            preview_url="https://sp.test/preview/good.jpg",
+            size_bytes=8_000_000,
+        ),
+        PhotoCandidate(
+            source_key="sp:/tiny.jpg",
+            filename="tiny.jpg",
+            download_url="https://sp.test/full/tiny.jpg",
+            open_url="https://sp.test/open/tiny.jpg",
+            preview_url="https://sp.test/preview/tiny.jpg",
+            size_bytes=8_000_000,
+        ),
+        PhotoCandidate(
+            source_key="sp:/html.jpg",
+            filename="html.jpg",
+            download_url="https://sp.test/full/html.jpg",
+            open_url="https://sp.test/open/html.jpg",
+            preview_url="https://sp.test/preview/html.jpg",
+            size_bytes=8_000_000,
+        ),
+    ]
+
+    result = indexer.index_candidates_sync(
+        event_id=event["id"],
+        job_id=job["id"],
+        candidates=candidates,
+        min_confidence=0.5,
+        resume=True,
+    )
+
+    assert result["status"] == "completed"
+    assert result["indexed_items"] == 3
+    assert result["error_items"] == 0
+
+    # Good preview must NOT have fetched the 8MB full-res file.
+    assert "https://sp.test/preview/good.jpg" in requested_urls
+    assert "https://sp.test/full/good.jpg" not in requested_urls
+
+    # Tiny preview and HTML login page MUST have fallen back to full-res originals.
+    assert "https://sp.test/full/tiny.jpg" in requested_urls
+    assert "https://sp.test/full/html.jpg" in requested_urls
+
+    # Full-res download_url must still be stored in DB for all 3 photos.
+    photos = {p["filename"]: p for p in test_db.list_event_photos(event["id"])}
+    assert photos["good.jpg"]["source_url"] == "https://sp.test/full/good.jpg"
+    assert photos["tiny.jpg"]["source_url"] == "https://sp.test/full/tiny.jpg"
+    assert photos["html.jpg"]["source_url"] == "https://sp.test/full/html.jpg"

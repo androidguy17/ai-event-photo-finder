@@ -99,7 +99,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
         if (typeof data.default_threshold === "number") {
           setThreshold(data.default_threshold);
         }
-        document.title = `${data.title} — BITSnap`;
+        document.title = `${data.title} — youFinder`;
         if (trackedSlugRef.current !== slug) {
           trackedSlugRef.current = slug;
           trackEventAction(slug, { event_type: "page_view" });
@@ -107,7 +107,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
       })
       .catch(() => {
         setNotFound(true);
-        document.title = "Event not found — BITSnap";
+        document.title = "Event not found — youFinder";
       })
       .finally(() => setLoadingEvent(false));
   }, [slug]);
@@ -328,8 +328,8 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
 
   if (loadingEvent) {
     return (
-      <div className="min-h-dvh flex items-center justify-center bg-paper px-5">
-        <div className="brutal-card flex items-center gap-3 px-5 py-4 text-sm font-bold text-ink">
+      <div className="min-h-dvh flex items-center justify-center bg-drafting-grid px-5">
+        <div className="rounded-[22px] border-[2.5px] border-ink bg-surface shadow-[5px_5px_0_#18181B] flex items-center gap-3 px-5 py-4 text-sm font-bold text-ink">
           <Loader2 className="h-5 w-5 animate-spin text-ink" />
           <span>Loading event...</span>
         </div>
@@ -339,81 +339,103 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
 
   if (notFound || !event) {
     return (
-      <div className="min-h-dvh flex flex-col items-center justify-center bg-paper px-5 text-center">
-        <div className="brutal-card-lg max-w-sm w-full p-6 space-y-4">
-          <BrandMark className="mx-auto h-12 w-12 rounded-xl shadow-brutal-sm" />
-          <h1 className="font-display text-2xl font-bold text-ink">Event not found</h1>
-          <p className="text-sm text-muted leading-relaxed">
-            Check the link you received, or browse live BITSoM events instead.
-          </p>
-          <Button onClick={() => onNavigate("/")} size="lg" className="w-full">
-            <ArrowLeft className="h-4 w-4" />
-            Back to events
-          </Button>
+      <div className="min-h-dvh flex flex-col items-center justify-center bg-drafting-grid px-5 text-center">
+        <div className="max-w-sm w-full overflow-hidden rounded-[24px] border-[2.5px] border-ink bg-surface shadow-[6px_6px_0_#18181B]">
+          <div className="border-b-[2px] border-ink bg-[#FFE047] px-5 py-4">
+            <BrandMark className="mx-auto h-12 w-12 rounded-xl shadow-brutal-sm" />
+            <h1 className="mt-2.5 font-display text-2xl font-extrabold text-ink">Event not found</h1>
+          </div>
+          <div className="p-5 space-y-4">
+            <p className="text-sm font-medium text-muted leading-relaxed">
+              Check the link you received, or browse live BITSoM albums instead.
+            </p>
+            <Button onClick={() => onNavigate("/")} size="lg" className="w-full">
+              <ArrowLeft className="h-4 w-4" />
+              Back to events
+            </Button>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh flex flex-col bg-paper pb-sticky-safe">
-      <main className="mx-auto w-full max-w-[520px] lg:max-w-4xl flex-1 px-4 pt-safe space-y-4">
-        {/* Room Clean–style Top Bar */}
-        <header className="flex items-center justify-between gap-2 pt-1 max-w-[520px] mx-auto w-full lg:max-w-none">
+    <div className="min-h-dvh flex flex-col bg-drafting-grid pb-sticky-safe">
+      {/* Centered youFinder Neo-Brutalist Top Bar matching HomePage */}
+      <header className="relative z-20 mx-auto grid w-full max-w-[1400px] grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 sm:px-6 lg:px-8 pt-safe pb-2.5">
+        <div className="flex items-center justify-start">
           <button
             type="button"
             onClick={() => onNavigate("/")}
-            className="inline-flex min-h-[44px] items-center gap-2.5 text-left rounded-xl min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+            className="inline-flex items-center gap-1.5 rounded-full border-[1.75px] border-ink bg-surface px-3 py-1.5 text-xs font-bold text-ink shadow-brutal-xs hover:bg-butter active:translate-x-[1px] active:translate-y-[1px]"
           >
-            <BrandMark className="h-10 w-10 shrink-0 rounded-xl shadow-brutal-sm" />
-            <div className="min-w-0 leading-tight">
-              <span className="block truncate font-display text-base sm:text-lg font-bold text-ink">
-                {event.emoji ? `${event.emoji} ` : ""}
-                {event.title}
-              </span>
-              <span className="block text-[11px] font-medium text-muted">
-                BITSnap · BITSoM
-              </span>
-            </div>
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Events</span>
           </button>
+        </div>
 
-          <Badge variant="soft" className="shrink-0 py-1.5 px-3 tabular-nums">
-            <span className="h-2 w-2 rounded-full bg-mint-strong animate-pulse" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => onNavigate("/")}
+          className="group inline-flex min-h-[44px] items-center gap-2 rounded-2xl border-[2px] border-ink bg-surface px-3 py-1.5 shadow-[3px_3px_0_#18181B] transition-transform hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+        >
+          <BrandMark className="h-8 w-8 sm:h-9 sm:w-9 shrink-0 rounded-lg" />
+          <div className="text-left leading-none">
+            <span className="block font-display text-base sm:text-lg font-extrabold tracking-tight text-ink">
+              you<span className="text-[#2563EB]">Finder</span>
+            </span>
+            <span className="mt-0.5 block font-mono text-[8.5px] sm:text-[9.5px] font-bold uppercase tracking-[0.12em] text-muted">
+              AI Photo Match
+            </span>
+          </div>
+        </button>
+
+        <div className="flex items-center justify-end">
+          <span className="inline-flex items-center gap-1.5 rounded-full border-[1.75px] border-ink bg-mint px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-extrabold tabular-nums text-ink shadow-brutal-xs">
+            <span className="h-2 w-2 rounded-full bg-mint-ink animate-pulse" aria-hidden="true" />
             <span>{event.photo_count.toLocaleString()}</span>
             <span className="hidden sm:inline">photos</span>
-          </Badge>
-        </header>
+          </span>
+        </div>
+      </header>
 
-        {/* Top Phone-First Shell (Banner + Search Card) */}
-        <div className="mx-auto w-full max-w-[520px] space-y-4">
-          {/* Framed 21:9 Event Banner */}
-          <section className="overflow-hidden rounded-2xl border-[1.5px] border-ink bg-surface shadow-brutal-lg">
-            <div className="aspect-[2.15/1] w-full overflow-hidden bg-cream">
+      <main className="mx-auto w-full max-w-[540px] lg:max-w-4xl flex-1 px-4 pt-1 space-y-4">
+        {/* Top Phone-First Shell (Event Header + Banner + Search Card) */}
+        <div className="mx-auto w-full max-w-[540px] space-y-4">
+          {/* Framed Neo-Brutalist Event Card matching Pick Your Event */}
+          <section className="overflow-hidden rounded-[24px] border-[2.5px] border-ink bg-surface shadow-[6px_6px_0_#18181B]">
+            <div className="border-b-[2px] border-ink bg-[#FFE047] px-4 sm:px-5 py-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-ink bg-[#121218] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#FFE047]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+                  STEP 1 · FLASH A SELFIE
+                </span>
+                {event.event_date && (
+                  <span className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-ink bg-surface px-2.5 py-0.5 text-[11px] font-bold text-ink">
+                    <Calendar className="h-3 w-3" />
+                    {formatEventDate(event.event_date)}
+                  </span>
+                )}
+              </div>
+              <h1 className="mt-2 font-display text-xl sm:text-2xl font-extrabold tracking-tight text-ink leading-tight">
+                {event.emoji ? `${event.emoji} ` : ""}
+                {event.title}
+              </h1>
+              <p className="mt-0.5 text-xs font-semibold text-ink/75">
+                {event.description || "Upload a quick selfie to pull every photo you're in."}
+              </p>
+            </div>
+
+            <div className="aspect-[2.35/1] w-full overflow-hidden border-b-[2px] border-ink bg-cream">
               <img
                 src={event.cover_url || "/brand/event-banner.webp"}
                 alt={`${event.title} banner`}
                 className="h-full w-full object-cover object-center"
               />
             </div>
-            {(event.event_date || event.description) && (
-              <div className="flex flex-wrap items-center gap-2 border-t-[1.5px] border-ink bg-paper px-3.5 py-2.5">
-                {event.event_date && (
-                  <Badge variant="mint" className="text-[11px] py-0.5 px-2">
-                    <Calendar className="h-2.5 w-2.5" />
-                    {formatEventDate(event.event_date)}
-                  </Badge>
-                )}
-                {event.description && (
-                  <p className="text-xs font-medium text-muted line-clamp-2 flex-1 min-w-[160px]">
-                    {event.description}
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
 
-          {/* Main Search Form Card */}
-          <section className="brutal-card p-4 sm:p-5 space-y-3.5">
+            {/* Main Search Form Body */}
+            <div className="p-4 sm:p-5 space-y-3.5">
             <SelfieUploader
               items={selfies}
               maxSelfies={maxSelfies}
@@ -481,18 +503,6 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
               )}
             </Button>
 
-            {/* Clear visible disclaimer for search selfie logging */}
-            <div
-              role="note"
-              className="flex items-start gap-2 rounded-xl border-[1.25px] border-ink bg-butter/40 px-3 py-2 text-[11px] font-medium leading-relaxed text-ink"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 mt-0.5 text-ink" />
-              <span>
-                <strong>Disclaimer:</strong> Selfies uploaded during search are temporarily saved
-                in the organizer&apos;s testing log to review match quality.
-              </span>
-            </div>
-
             {thresholdChangedSinceSearch && !searching && (
               <Button
                 type="button"
@@ -515,18 +525,20 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
                 <span>{error}</span>
               </div>
             )}
-          </section>
 
-          {/* Disclaimer pill matching Room Clean */}
-          {!hasSearched && (
-            <div className="flex items-center justify-between px-1">
-              <span className="inline-flex items-center gap-1.5 rounded-full border-[1.25px] border-ink bg-butter px-2.5 py-1 text-[11px] font-bold text-ink shadow-brutal-xs">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Testing mode · Selfies logged for review
+            {/* Single concise beta notice */}
+            <div
+              role="note"
+              className="flex items-start gap-2 rounded-xl border-[1.25px] border-ink bg-paper px-3 py-2 text-[11px] font-medium leading-relaxed text-muted"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 mt-0.5 text-ink" />
+              <span>
+                <strong className="text-ink">Beta notice:</strong> Search selfies are temporarily
+                logged by the organizer to verify match accuracy.
               </span>
-              <span className="text-[11px] font-medium text-muted">Match QA</span>
             </div>
-          )}
+            </div>
+          </section>
         </div>
 
         {/* Searching Barber-Pole Progress + Skeleton Grid */}
@@ -573,15 +585,15 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
             )}
 
             {ssoFallbackUrl && (
-              <div className="mx-auto max-w-[520px] flex items-center justify-between gap-3 rounded-2xl border-[1.5px] border-ink bg-peach px-4 py-3 shadow-brutal-xs">
+              <div className="mx-auto max-w-[540px] flex items-center justify-between gap-3 rounded-2xl border-[2px] border-ink bg-peach px-4 py-3 shadow-[4px_4px_0_#18181B]">
                 <p className="text-xs font-semibold text-ink">
-                  Some photos need BITSoM Microsoft sign-in to save directly.
+                  Sign in with your <span className="font-bold">@bitsom.edu.in</span> Microsoft account to open full-res shots.
                 </p>
                 <a
                   href={ssoFallbackUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border-[1.25px] border-ink bg-surface px-3 py-1.5 text-xs font-bold text-ink shadow-brutal-xs hover:bg-butter"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border-[1.5px] border-ink bg-surface px-3 py-1.5 text-xs font-bold text-ink shadow-brutal-xs hover:bg-butter"
                 >
                   <ExternalLink className="h-3 w-3" />
                   Open
@@ -590,18 +602,18 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
             )}
 
             {/* Header & Quick Actions */}
-            <div className="brutal-card p-3.5 sm:p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="overflow-hidden rounded-[22px] border-[2.5px] border-ink bg-surface shadow-[5px_5px_0_#18181B]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b-[1.5px] border-ink bg-[#FFE047]/70 px-4 py-3">
                 <div>
-                  <h2 className="font-display text-xl font-bold text-ink">
+                  <h2 className="font-display text-xl font-extrabold text-ink">
                     {matches.length === 0
                       ? "No matches yet"
                       : `${matches.length} photo${matches.length === 1 ? "" : "s"} found`}
                   </h2>
-                  <p className="text-xs font-medium text-muted">
+                  <p className="text-xs font-semibold text-ink/75">
                     {matches.length === 0
                       ? "Try Broad sensitivity or add another selfie angle."
-                      : "Tap photo to zoom & download · Tap circle to pick"}
+                      : "Tap to preview · ✓ to select"}
                   </p>
                 </div>
 
@@ -636,7 +648,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
 
               {/* Quick Filter Pills */}
               {matches.length > 0 && (bestCount > 0 || groupCount > 0) && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <div className="flex flex-wrap items-center gap-1.5 px-4 py-2.5 bg-surface">
                   <button
                     type="button"
                     onClick={() => setResultFilter("all")}

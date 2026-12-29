@@ -39,6 +39,7 @@ class PhotoCandidate:
     filename: str
     download_url: str = ""
     open_url: str = ""
+    preview_url: str = ""
     source_type: str = "http"  # http | zip_entry
     source_meta: dict[str, Any] = field(default_factory=dict)
     size_bytes: int = 0

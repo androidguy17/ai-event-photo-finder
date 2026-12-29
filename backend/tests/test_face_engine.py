@@ -108,6 +108,8 @@ def test_face_engine_load_logs_det_size(tmp_path, monkeypatch, caplog):
 
     assert any("det_size=960" in rec.message for rec in caplog.records)
     assert ("prepare", {"ctx_id": engine.ctx_id, "det_size": (960, 960)}) in calls
+    init_kwargs = dict(calls[0][1])  # type: ignore[arg-type]
+    assert init_kwargs.get("allowed_modules") == ["detection", "recognition"]
 
 
 def test_extract_faces_filters_by_min_face_px(tmp_path):

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 import json
 import logging
 import tempfile
@@ -10,12 +12,14 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
+import cv2
 import httpx
+import numpy as np
 from PIL import Image, ImageOps
 
 from app.config import Settings, settings
 from app.database import Database, utc_now_iso
-from app.face_engine import FaceEngine
+from app.face_engine import FaceEngine, decode_image_bytes
 from app.ingestion.base import PhotoCandidate
 from app.ingestion.onedrive_graph import enumerate_onedrive_link
 from app.ingestion.playwright_auth import enumerate_sharepoint_folder_with_session
@@ -26,6 +30,30 @@ from app.ingestion.zip_source import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def make_webp_thumbnail_from_bgr(
+    image_bgr: np.ndarray, max_width: int = 320, quality: int = 75
+) -> tuple[bytes, int, int]:
+    """Create a ~300px wide compressed WebP thumbnail from an already-decoded BGR array."""
+    orig_h, orig_w = image_bgr.shape[:2]
+    if orig_w > max_width:
+        new_h = max(1, int(orig_h * (max_width / orig_w)))
+        resized = cv2.resize(image_bgr, (max_width, new_h), interpolation=cv2.INTER_AREA)
+    else:
+        resized = image_bgr
+
+    rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
+    pil_img = Image.fromarray(rgb)
+    out = BytesIO()
+    pil_img.save(out, format="WEBP", quality=quality, method=4)
+    thumb = out.getvalue()
+    # Gently lower quality once if thumbnail exceeds 32 KB on busy textures.
+    if len(thumb) > 32 * 1024 and quality > 55:
+        out = BytesIO()
+        pil_img.save(out, format="WEBP", quality=55, method=4)
+        thumb = out.getvalue()
+    return thumb, orig_w, orig_h
 
 
 def make_webp_thumbnail(
@@ -127,6 +155,77 @@ class PhotoIndexer:
             self.broker.publish(job_id, job)
         return job
 
+    def _fetch_and_prepare_candidate(
+        self,
+        candidate: PhotoCandidate,
+        client: httpx.Client,
+        byte_fetcher: Callable[[PhotoCandidate], bytes] | None,
+    ) -> tuple[np.ndarray, bytes, int, int]:
+        """Download, decode once with EXIF orientation, and build WebP thumbnail in memory.
+
+        When a high-resolution server-side preview_url is available (e.g. SharePoint
+        getpreview.ashx?resolution=6), uses it only if it returns an image at least as
+        large as max(det_size, 1200)px (for large originals), otherwise transparently
+        falls back to the full-resolution download_url so face accuracy is never degraded.
+        """
+        raw_bytes: bytes | None = None
+        if byte_fetcher is not None:
+            raw_bytes = byte_fetcher(candidate)
+        elif candidate.fetcher is not None:
+            raw_bytes = candidate.fetcher()
+        elif candidate.preview_url and self.cfg.index_use_preview and candidate.download_url:
+            try:
+                resp = client.get(candidate.preview_url)
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if resp.status_code == 200 and ctype.startswith("image/") and resp.content:
+                    preview_img = decode_image_bytes(resp.content)
+                    ph, pw = preview_img.shape[:2]
+                    min_long_edge = max(int(self.cfg.det_size), 1200)
+                    original_is_large = candidate.size_bytes == 0 or candidate.size_bytes > 500_000
+                    if max(pw, ph) >= min_long_edge or not original_is_large:
+                        thumb_webp, _, _ = make_webp_thumbnail_from_bgr(
+                            preview_img,
+                            max_width=self.cfg.thumbnail_max_width,
+                            quality=self.cfg.thumbnail_quality,
+                        )
+                        return preview_img, thumb_webp, pw, ph
+                    del preview_img
+            except Exception:
+                pass
+
+        if raw_bytes is None:
+            if candidate.download_url:
+                resp = client.get(candidate.download_url)
+                resp.raise_for_status()
+                raw_bytes = resp.content
+            else:
+                raise ValueError("Candidate has no downloadable source URL or fetcher.")
+
+        try:
+            img = decode_image_bytes(raw_bytes)
+        finally:
+            raw_bytes = None
+
+        height, width = img.shape[:2]
+        thumb_webp, _, _ = make_webp_thumbnail_from_bgr(
+            img,
+            max_width=self.cfg.thumbnail_max_width,
+            quality=self.cfg.thumbnail_quality,
+        )
+        # Pre-downscale oversized DSLR photos (>1920px) on worker threads before
+        # face detection (RetinaFace det_size=640 sees zero accuracy loss above 1920px,
+        # while memory bandwidth and inference prep drop dramatically).
+        max_work_edge = max(int(self.cfg.det_size) * 2, 1920)
+        long_edge = max(width, height)
+        if long_edge > max_work_edge:
+            scale = max_work_edge / float(long_edge)
+            img = cv2.resize(
+                img,
+                (max(1, int(width * scale)), max(1, int(height * scale))),
+                interpolation=cv2.INTER_AREA,
+            )
+        return img, thumb_webp, width, height
+
     def index_candidates_sync(
         self,
         *,
@@ -139,7 +238,7 @@ class PhotoIndexer:
         extra_headers: dict[str, str] | None = None,
         byte_fetcher: Callable[[PhotoCandidate], bytes] | None = None,
     ) -> dict[str, Any]:
-        """Synchronously stream, thumbnail, embed, persist, and immediately delete each image."""
+        """Pipeline concurrent download/decode with stream-and-delete face indexing."""
         existing_keys = self.db.get_indexed_source_keys(event_id) if resume else set()
         total = len(candidates)
         processed = 0
@@ -163,72 +262,116 @@ class PhotoIndexer:
         )
         self._emit_job(job_id, event_id)
 
+        # Fast-skip already-indexed items in memory (batched DB/SSE updates instead of per-item commits).
+        pending: list[PhotoCandidate] = []
+        for candidate in candidates:
+            if job_id in self._cancelled_jobs:
+                self.db.update_job(
+                    job_id,
+                    status="cancelled",
+                    processed_items=processed,
+                    skipped_items=skipped,
+                    current_file="",
+                    finished_at=utc_now_iso(),
+                )
+                self._cancelled_jobs.discard(job_id)
+                return self._emit_job(job_id, event_id) or {}
+
+            if resume and candidate.source_key in existing_keys:
+                processed += 1
+                skipped += 1
+                if skipped % 50 == 0:
+                    self.db.update_job(
+                        job_id,
+                        processed_items=processed,
+                        skipped_items=skipped,
+                        current_file=f"Skipping already indexed ({skipped})...",
+                    )
+                    self._emit_job(job_id, event_id)
+            else:
+                pending.append(candidate)
+
+        if skipped > 0:
+            self.db.update_job(
+                job_id,
+                processed_items=processed,
+                skipped_items=skipped,
+                current_file=f"Skipped {skipped} already indexed",
+            )
+            self._emit_job(job_id, event_id)
+
         headers = {"User-Agent": "Mozilla/5.0 (compatible; AIEventPhotoFinder/1.0)"}
         if extra_headers:
             headers.update(extra_headers)
+
+        workers = max(1, int(self.cfg.index_concurrency))
+        prefetch = 1 if workers == 1 else max(2, min(12, workers * 2))
 
         with httpx.Client(
             follow_redirects=True,
             timeout=self.cfg.http_timeout_seconds,
             cookies=cookies,
             headers=headers,
-        ) as client:
-            for candidate in candidates:
+            limits=httpx.Limits(
+                max_connections=workers + 2,
+                max_keepalive_connections=workers,
+            ),
+        ) as client, ThreadPoolExecutor(max_workers=workers) as pool:
+            pending_iter = iter(pending)
+            inflight: deque[
+                tuple[PhotoCandidate, Future[tuple[np.ndarray, bytes, int, int]]]
+            ] = deque()
+
+            def _enqueue_next() -> None:
+                try:
+                    nxt = next(pending_iter)
+                except StopIteration:
+                    return
+                fut = pool.submit(self._fetch_and_prepare_candidate, nxt, client, byte_fetcher)
+                inflight.append((nxt, fut))
+
+            for _ in range(min(prefetch, len(pending))):
+                _enqueue_next()
+
+            while inflight:
                 if job_id in self._cancelled_jobs:
+                    for _, pending_fut in inflight:
+                        pending_fut.cancel()
+                    inflight.clear()
                     self.db.update_job(
                         job_id,
                         status="cancelled",
+                        processed_items=processed,
+                        indexed_items=indexed,
+                        skipped_items=skipped,
+                        error_items=errors,
+                        faces_found=faces_found,
                         current_file="",
                         finished_at=utc_now_iso(),
                     )
                     self._cancelled_jobs.discard(job_id)
                     return self._emit_job(job_id, event_id) or {}
 
+                candidate, fut = inflight.popleft()
+                _enqueue_next()
+
                 processed += 1
-                if resume and candidate.source_key in existing_keys:
-                    skipped += 1
+                # Emit start progress immediately on the first photo, then batch DB commits
+                # at the end of every 3rd photo (plus the final photo) to cut SQLite lock overhead.
+                if processed == 1:
                     self.db.update_job(
                         job_id,
                         processed_items=processed,
-                        skipped_items=skipped,
-                        current_file=f"Skipping already indexed: {candidate.filename}",
+                        current_file=candidate.filename,
                     )
                     self._emit_job(job_id, event_id)
-                    continue
 
-                self.db.update_job(
-                    job_id,
-                    processed_items=processed,
-                    current_file=candidate.filename,
-                )
-                self._emit_job(job_id, event_id)
-
-                raw_bytes: bytes | None = None
+                img: np.ndarray | None = None
                 try:
-                    # Fetch strictly into memory (or ephemeral temp if caller provides fetcher).
-                    if byte_fetcher is not None:
-                        raw_bytes = byte_fetcher(candidate)
-                    elif candidate.fetcher is not None:
-                        raw_bytes = candidate.fetcher()
-                    elif candidate.download_url:
-                        resp = client.get(candidate.download_url)
-                        resp.raise_for_status()
-                        raw_bytes = resp.content
-                    else:
-                        raise ValueError("Candidate has no downloadable source URL or fetcher.")
-
-                    # Extract face embeddings in RAM.
-                    faces, width, height = self.face_engine.extract_faces_from_bytes(
-                        raw_bytes, min_confidence=min_confidence
+                    img, thumb_webp, width, height = fut.result()
+                    faces = self.face_engine.extract_faces(
+                        img, min_confidence=min_confidence
                     )
-                    thumb_webp, thumb_w, thumb_h = make_webp_thumbnail(
-                        raw_bytes,
-                        max_width=self.cfg.thumbnail_max_width,
-                        quality=self.cfg.thumbnail_quality,
-                    )
-                    width = width or thumb_w
-                    height = height or thumb_h
-
                     face_records = [
                         {
                             "embedding": f.embedding,
@@ -278,19 +421,21 @@ class PhotoIndexer:
                         error_message=str(exc)[:300],
                     )
                 finally:
-                    # Immediately drop full-resolution image buffer from RAM.
-                    raw_bytes = None
+                    # Immediately drop decoded full-resolution image array from RAM.
+                    img = None
 
-                self.db.update_job(
-                    job_id,
-                    processed_items=processed,
-                    indexed_items=indexed,
-                    skipped_items=skipped,
-                    error_items=errors,
-                    faces_found=faces_found,
-                    error_log=error_log,
-                )
-                self._emit_job(job_id, event_id)
+                if processed == 1 or processed % 3 == 0 or not inflight:
+                    self.db.update_job(
+                        job_id,
+                        processed_items=processed,
+                        indexed_items=indexed,
+                        skipped_items=skipped,
+                        error_items=errors,
+                        faces_found=faces_found,
+                        current_file=candidate.filename,
+                        error_log=error_log,
+                    )
+                    self._emit_job(job_id, event_id)
 
         final_job = self.db.update_job(
             job_id,

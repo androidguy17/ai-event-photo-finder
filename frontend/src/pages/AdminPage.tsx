@@ -509,7 +509,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
               className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl text-sm font-bold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
             >
               <BrandMark className="h-9 w-9 rounded-xl shadow-brutal-xs" />
-              <span className="font-display text-base font-bold">BITSnap</span>
+              <span className="font-display text-base font-bold">youFinder</span>
             </button>
             <Badge variant="soft" className="hidden md:inline-flex">
               {me.face_engine.model} · {me.face_engine.device.toUpperCase()}

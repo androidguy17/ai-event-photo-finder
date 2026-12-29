@@ -21,6 +21,7 @@ class EventCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=160)
     description: str = Field(default="", max_length=1000)
     event_date: str = Field(default="", max_length=40)
+    emoji: str = Field(default="", max_length=16)
     ingestion_mode: IngestionMode = "onedrive_link"
     source_config: dict[str, Any] = Field(default_factory=dict)
     min_confidence: float = Field(default=0.5, ge=0.1, le=0.99)
@@ -40,6 +41,7 @@ class EventUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=1000)
     event_date: str | None = Field(default=None, max_length=40)
+    emoji: str | None = Field(default=None, max_length=16)
     ingestion_mode: IngestionMode | None = None
     source_config: dict[str, Any] | None = None
     min_confidence: float | None = Field(default=None, ge=0.1, le=0.99)

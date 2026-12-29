@@ -203,6 +203,8 @@ def export_event_bundle(
     if not isinstance(safe_source_cfg, dict):
         safe_source_cfg = {}
 
+    cover_bytes = db.get_event_cover_by_id(event_id)
+
     manifest = {
         "format": BUNDLE_FORMAT,
         "version": BUNDLE_VERSION,
@@ -213,6 +215,8 @@ def export_event_bundle(
             "title": event["title"],
             "description": event["description"],
             "event_date": event["event_date"],
+            "emoji": event.get("emoji", ""),
+            "has_cover": bool(cover_bytes),
             "ingestion_mode": event["ingestion_mode"],
             "source_config": safe_source_cfg,
             "min_confidence": float(event["min_confidence"]),
@@ -240,6 +244,8 @@ def export_event_bundle(
             emb_bytes,
             compress_type=zipfile.ZIP_STORED,
         )
+        if cover_bytes:
+            zf.writestr("cover.webp", cover_bytes, compress_type=zipfile.ZIP_STORED)
         for thumb_name, thumb_bytes in thumbs_to_write:
             zf.writestr(thumb_name, thumb_bytes, compress_type=zipfile.ZIP_STORED)
 
@@ -313,6 +319,10 @@ def import_event_bundle(
         title = str(ev_meta.get("title") or raw_slug).strip()[:160] or raw_slug
         description = str(ev_meta.get("description") or "").strip()[:1000]
         event_date = str(ev_meta.get("event_date") or "").strip()[:40]
+        emoji = str(ev_meta.get("emoji") or "").strip()[:16]
+        cover_bytes: bytes | None = None
+        if "cover.webp" in zf.namelist():
+            cover_bytes = _read_zip_member_limited(zf, "cover.webp", MAX_THUMB_BYTES)
         ingestion_mode = str(ev_meta.get("ingestion_mode") or "onedrive_link")
         if ingestion_mode not in _ALLOWED_INGESTION_MODES:
             ingestion_mode = "onedrive_link"
@@ -445,14 +455,16 @@ def import_event_bundle(
             conn.execute(
                 """
                 UPDATE events
-                SET title = ?, description = ?, event_date = ?, ingestion_mode = ?,
-                    source_config = ?, min_confidence = ?, updated_at = ?
+                SET title = ?, description = ?, event_date = ?, emoji = ?, cover_webp = ?,
+                    ingestion_mode = ?, source_config = ?, min_confidence = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
                     title,
                     description,
                     event_date,
+                    emoji,
+                    cover_bytes,
                     ingestion_mode,
                     cfg_json,
                     min_confidence,
@@ -466,15 +478,17 @@ def import_event_bundle(
             cur = conn.execute(
                 """
                 INSERT INTO events (
-                    slug, title, description, event_date, ingestion_mode,
-                    source_config, min_confidence, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    slug, title, description, event_date, emoji, cover_webp,
+                    ingestion_mode, source_config, min_confidence, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     raw_slug,
                     title,
                     description,
                     event_date,
+                    emoji,
+                    cover_bytes,
                     ingestion_mode,
                     cfg_json,
                     min_confidence,

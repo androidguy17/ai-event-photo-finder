@@ -6,6 +6,7 @@ import {
   adminClearEventIndex,
   adminCreateEvent,
   adminDeleteEvent,
+  adminDeleteEventCover,
   adminDeleteSession,
   adminExportEventBundle,
   adminGetMsalAuthUrl,
@@ -18,6 +19,7 @@ import {
   adminStartIndex,
   adminStartZipUploadIndex,
   adminUpdateEvent,
+  adminUploadEventCover,
   copyToClipboard,
   type AdminEvent,
   type AdminMeResponse,
@@ -243,6 +245,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
     slug: string;
     eventDate: string;
     description: string;
+    emoji: string;
+    coverFile: File | null;
     mode: IngestionMode;
     sourceUrl: string;
     minConfidence: number;
@@ -264,16 +268,63 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
         title: payload.title.trim(),
         description: payload.description.trim(),
         event_date: payload.eventDate.trim(),
+        emoji: payload.emoji.trim(),
         ingestion_mode: payload.mode,
         source_config: cfg,
         min_confidence: payload.minConfidence,
       });
+      if (payload.coverFile) {
+        try {
+          await adminUploadEventCover(created.id, payload.coverFile);
+        } catch (err: any) {
+          toast.error(err.message || "Event created, but cover image upload failed.");
+        }
+      }
       await refreshData();
       setSelectedEventId(created.id);
       toast.success(`Created "/e/${created.slug}".`);
     } catch (err: any) {
       toast.error(err.message || "Could not create event.");
       throw err;
+    }
+  };
+
+  const handleUpdateEventMeta = async (payload: {
+    title: string;
+    event_date: string;
+    description: string;
+    emoji: string;
+  }) => {
+    if (!selectedEvent) return;
+    try {
+      await adminUpdateEvent(selectedEvent.id, payload);
+      await refreshData();
+      toast.success("Event updated.");
+    } catch (err: any) {
+      toast.error(err.message || "Could not update event.");
+      throw err;
+    }
+  };
+
+  const handleUploadCover = async (file: File) => {
+    if (!selectedEvent) return;
+    try {
+      await adminUploadEventCover(selectedEvent.id, file);
+      await refreshData();
+      toast.success("Cover image updated.");
+    } catch (err: any) {
+      toast.error(err.message || "Could not upload cover image.");
+    }
+  };
+
+  const handleDeleteCover = async () => {
+    if (!selectedEvent) return;
+    try {
+      await adminDeleteEventCover(selectedEvent.id);
+      await refreshData();
+      toast.success("Cover image removed.");
+    } catch (err: any) {
+      toast.error(err.message || "Could not remove cover image.");
     }
   };
 
@@ -607,6 +658,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
                     .catch(() => toast.error("Failed to refresh stats."));
                 }}
                 onExportBundle={handleExportBundle}
+                onUpdateEventMeta={handleUpdateEventMeta}
+                onUploadCover={handleUploadCover}
+                onDeleteCover={handleDeleteCover}
                 onClearIndex={handleClearIndex}
                 onDeleteEvent={handleDeleteEvent}
               />

@@ -178,8 +178,44 @@
   }
 }
 
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes floatBob {
+  0%, 100% {
+    transform: translateY(0) rotate(-6deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(4deg);
+  }
+}
+
 .animate-fade-in {
   animation: fadeSlideIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 28s linear infinite;
+}
+
+.marquee-wrap:hover .animate-marquee {
+  animation-play-state: paused;
+}
+
+.animate-float {
+  animation: floatBob 3.6s ease-in-out infinite;
+}
+
+.animate-float-delay {
+  animation: floatBob 4.2s ease-in-out 0.8s infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

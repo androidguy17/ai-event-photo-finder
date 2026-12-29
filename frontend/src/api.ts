@@ -33,11 +33,21 @@ export interface PublicEvent {
   title: string;
   description: string;
   event_date: string;
+  emoji?: string;
+  cover_url?: string;
   photo_count: number;
   face_count: number;
   default_threshold?: number;
   max_selfies?: number;
   presets?: EventPreset[];
+}
+
+export interface HighlightPhoto {
+  photo_id: number;
+  event_slug: string;
+  event_title: string;
+  event_emoji: string;
+  thumbnail_url: string;
 }
 
 export interface IndexJob {
@@ -174,6 +184,13 @@ async function handleJson<T>(resp: Response): Promise<T> {
 export async function fetchPublicEvents(): Promise<PublicEvent[]> {
   const data = await handleJson<{ events: PublicEvent[] }>(await fetch("/api/events"));
   return data.events;
+}
+
+export async function fetchEventHighlights(limit = 12): Promise<HighlightPhoto[]> {
+  const data = await handleJson<{ photos: HighlightPhoto[] }>(
+    await fetch(`/api/events/highlights?limit=${limit}`)
+  );
+  return data.photos;
 }
 
 export async function fetchPublicEvent(slug: string): Promise<PublicEvent> {
@@ -508,6 +525,7 @@ export async function adminCreateEvent(payload: {
   title: string;
   description: string;
   event_date: string;
+  emoji?: string;
   ingestion_mode: IngestionMode;
   source_config: Record<string, any>;
   min_confidence: number;
@@ -528,6 +546,7 @@ export async function adminUpdateEvent(
     title: string;
     description: string;
     event_date: string;
+    emoji: string;
     ingestion_mode: IngestionMode;
     source_config: Record<string, any>;
     min_confidence: number;
@@ -539,6 +558,27 @@ export async function adminUpdateEvent(
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function adminUploadEventCover(eventId: number, file: File): Promise<AdminEvent> {
+  const form = new FormData();
+  form.append("file", file);
+  return handleJson<AdminEvent>(
+    await fetch(`/api/admin/events/${eventId}/cover`, {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    })
+  );
+}
+
+export async function adminDeleteEventCover(eventId: number): Promise<AdminEvent> {
+  return handleJson<AdminEvent>(
+    await fetch(`/api/admin/events/${eventId}/cover`, {
+      method: "DELETE",
+      credentials: "include",
     })
   );
 }

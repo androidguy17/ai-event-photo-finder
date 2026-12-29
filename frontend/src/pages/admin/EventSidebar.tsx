@@ -75,7 +75,18 @@ export const EventSidebar: React.FC<EventSidebarProps> = ({
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-semibold text-ink">{ev.title}</span>
+                    <span className="flex items-center gap-2 min-w-0">
+                      {ev.cover_url ? (
+                        <img
+                          src={ev.cover_url}
+                          alt=""
+                          className="h-6 w-6 shrink-0 rounded-md border border-ink object-cover"
+                        />
+                      ) : ev.emoji ? (
+                        <span className="text-base leading-none shrink-0">{ev.emoji}</span>
+                      ) : null}
+                      <span className="truncate text-sm font-semibold text-ink">{ev.title}</span>
+                    </span>
                     {isRunning && (
                       <Loader2
                         aria-label="Indexing running"

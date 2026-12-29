@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS events (
     ingestion_mode TEXT NOT NULL DEFAULT 'onedrive_link',
     source_config TEXT NOT NULL DEFAULT '{}',
     min_confidence REAL NOT NULL DEFAULT 0.5,
+    emoji TEXT NOT NULL DEFAULT '',
+    cover_webp BLOB,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -162,6 +164,13 @@ class Database:
     def init_schema(self) -> None:
         with self._lock, self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(events)").fetchall()
+            }
+            if "emoji" not in cols:
+                conn.execute("ALTER TABLE events ADD COLUMN emoji TEXT NOT NULL DEFAULT ''")
+            if "cover_webp" not in cols:
+                conn.execute("ALTER TABLE events ADD COLUMN cover_webp BLOB")
 
     # ------------------------------------------------------------------
     # Events
@@ -170,12 +179,17 @@ class Database:
     def _row_to_event(row: sqlite3.Row | None, include_stats: bool = True) -> dict[str, Any] | None:
         if row is None:
             return None
+        keys = set(row.keys())
+        has_cover = bool(row["cover_webp"]) if "cover_webp" in keys else False
+        slug = row["slug"]
         data = {
             "id": row["id"],
-            "slug": row["slug"],
+            "slug": slug,
             "title": row["title"],
             "description": row["description"],
             "event_date": row["event_date"],
+            "emoji": (row["emoji"] or "") if "emoji" in keys else "",
+            "cover_url": f"/api/events/{slug}/cover" if has_cover else "",
             "ingestion_mode": row["ingestion_mode"],
             "source_config": json.loads(row["source_config"] or "{}"),
             "min_confidence": row["min_confidence"],
@@ -183,10 +197,10 @@ class Database:
             "updated_at": row["updated_at"],
         }
         if include_stats:
-            data["photo_count"] = row["photo_count"] if "photo_count" in row.keys() else 0
-            data["face_count"] = row["face_count"] if "face_count" in row.keys() else 0
-            data["error_count"] = row["error_count"] if "error_count" in row.keys() else 0
-            data["skipped_count"] = row["skipped_count"] if "skipped_count" in row.keys() else 0
+            data["photo_count"] = row["photo_count"] if "photo_count" in keys else 0
+            data["face_count"] = row["face_count"] if "face_count" in keys else 0
+            data["error_count"] = row["error_count"] if "error_count" in keys else 0
+            data["skipped_count"] = row["skipped_count"] if "skipped_count" in keys else 0
         return data
 
     def create_event(
@@ -196,6 +210,7 @@ class Database:
         title: str,
         description: str = "",
         event_date: str = "",
+        emoji: str = "",
         ingestion_mode: str = "onedrive_link",
         source_config: dict[str, Any] | None = None,
         min_confidence: float = 0.5,
@@ -206,15 +221,16 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO events (
-                    slug, title, description, event_date, ingestion_mode,
+                    slug, title, description, event_date, emoji, ingestion_mode,
                     source_config, min_confidence, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     slug,
                     title,
                     description,
                     event_date,
+                    (emoji or "").strip()[:16],
                     ingestion_mode,
                     cfg_json,
                     min_confidence,
@@ -259,6 +275,8 @@ class Database:
                     "title": e["title"],
                     "description": e["description"],
                     "event_date": e["event_date"],
+                    "emoji": e.get("emoji", ""),
+                    "cover_url": e.get("cover_url", ""),
                     "photo_count": e["photo_count"],
                     "face_count": e["face_count"],
                 }
@@ -304,6 +322,7 @@ class Database:
             "title",
             "description",
             "event_date",
+            "emoji",
             "ingestion_mode",
             "source_config",
             "min_confidence",
@@ -315,6 +334,8 @@ class Database:
                 continue
             if key == "source_config":
                 val = json.dumps(val)
+            elif key == "emoji":
+                val = str(val).strip()[:16]
             fields.append(f"{key} = ?")
             values.append(val)
         if not fields:
@@ -328,6 +349,80 @@ class Database:
                 values,
             )
         return self.get_event_by_id(event_id)
+
+    def set_event_cover(self, event_id: int, cover_webp: bytes | None) -> bool:
+        with self._lock, self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE events SET cover_webp = ?, updated_at = ? WHERE id = ?",
+                (cover_webp, utc_now_iso(), event_id),
+            )
+            return cur.rowcount > 0
+
+    def get_event_cover(self, slug: str) -> bytes | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT cover_webp FROM events WHERE slug = ?",
+                (slug.strip().lower(),),
+            ).fetchone()
+        if row is None or row["cover_webp"] is None:
+            return None
+        return bytes(row["cover_webp"])
+
+    def get_event_cover_by_id(self, event_id: int) -> bytes | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT cover_webp FROM events WHERE id = ?",
+                (event_id,),
+            ).fetchone()
+        if row is None or row["cover_webp"] is None:
+            return None
+        return bytes(row["cover_webp"])
+
+    def list_highlight_thumbnails(self, limit: int = 12) -> list[dict[str, Any]]:
+        """Return a diverse sample of indexed photo thumbnails across events for the landing strip."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.id AS photo_id, p.event_id, e.slug AS event_slug,
+                       e.title AS event_title, e.emoji AS event_emoji, p.face_count
+                FROM photos p
+                JOIN events e ON e.id = p.event_id
+                WHERE p.status = 'indexed' AND p.thumbnail_webp IS NOT NULL
+                ORDER BY p.face_count DESC, p.id DESC
+                LIMIT ?
+                """,
+                (max(limit * 4, 48),),
+            ).fetchall()
+
+        # Round-robin across events so every live event shows up in the filmstrip.
+        by_event: dict[int, list[dict[str, Any]]] = {}
+        for r in rows:
+            ev_id = int(r["event_id"])
+            by_event.setdefault(ev_id, []).append(
+                {
+                    "photo_id": int(r["photo_id"]),
+                    "event_slug": r["event_slug"],
+                    "event_title": r["event_title"],
+                    "event_emoji": r["event_emoji"] or "",
+                    "thumbnail_url": f"/api/events/{r['event_slug']}/photos/{int(r['photo_id'])}/thumb",
+                }
+            )
+
+        result: list[dict[str, Any]] = []
+        event_lists = list(by_event.values())
+        idx = 0
+        while len(result) < limit and event_lists:
+            added = False
+            for lst in event_lists:
+                if idx < len(lst):
+                    result.append(lst[idx])
+                    added = True
+                    if len(result) >= limit:
+                        break
+            if not added:
+                break
+            idx += 1
+        return result
 
     def delete_event(self, event_id: int) -> bool:
         with self._lock, self.connect() as conn:

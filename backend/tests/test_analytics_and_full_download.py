@@ -199,3 +199,97 @@ def test_analytics_tracks_visits_unique_devices_searches_and_downloads(
     ).json()
     assert after["saved_selfies_count"] == 0
     assert after["recent_selfies"] == []
+
+
+def test_event_emoji_rename_cover_highlights_and_bundle_roundtrip(
+    test_app, test_db, test_settings, tmp_path
+):
+    from app.bundle import export_event_bundle, import_event_bundle
+
+    client = TestClient(test_app)
+    login = client.post("/api/admin/login", json={"password": test_settings.admin_password})
+    assert login.status_code == 200
+    admin_headers = {"Authorization": f"Bearer {login.json()['token']}"}
+    client.cookies.clear()
+
+    # Create event with emoji
+    create_resp = client.post(
+        "/api/admin/events",
+        headers=admin_headers,
+        json={
+            "slug": "fimly-shaam",
+            "title": "fimly shaam",
+            "emoji": "🎬",
+            "event_date": "11 Dec 2026",
+            "ingestion_mode": "onedrive_link",
+        },
+    )
+    assert create_resp.status_code == 201
+    ev = create_resp.json()
+    assert ev["emoji"] == "🎬"
+    assert ev["cover_url"] == ""
+
+    # Rename event + update emoji
+    upd_resp = client.put(
+        f"/api/admin/events/{ev['id']}",
+        headers=admin_headers,
+        json={"title": "Filmy Shaam 2026", "emoji": "🍿"},
+    )
+    assert upd_resp.status_code == 200
+    assert upd_resp.json()["title"] == "Filmy Shaam 2026"
+    assert upd_resp.json()["emoji"] == "🍿"
+
+    # Upload cover image
+    cover_jpg = make_jpeg_bytes(color=(245, 126, 16), size=(400, 400))
+    cov_resp = client.post(
+        f"/api/admin/events/{ev['id']}/cover",
+        headers=admin_headers,
+        files={"file": ("cover.jpg", cover_jpg, "image/jpeg")},
+    )
+    assert cov_resp.status_code == 200
+    assert cov_resp.json()["cover_url"] == "/api/events/fimly-shaam/cover"
+
+    # Public cover endpoint returns WebP
+    pub_cov = client.get("/api/events/fimly-shaam/cover")
+    assert pub_cov.status_code == 200
+    assert pub_cov.headers["content-type"] == "image/webp"
+
+    # Add indexed photo and verify /api/events/highlights
+    test_db.save_indexed_photo(
+        event_id=ev["id"],
+        source_key="hl_1",
+        filename="STAGE_01.jpg",
+        source_url="mock://hl.jpg",
+        open_url="mock://hl.jpg",
+        source_type="http",
+        thumbnail_webp=b"webpbytes",
+        width=640,
+        height=480,
+        faces=[],
+    )
+    hl_resp = client.get("/api/events/highlights")
+    assert hl_resp.status_code == 200
+    photos = hl_resp.json()["photos"]
+    assert len(photos) == 1
+    assert photos[0]["event_emoji"] == "🍿"
+    assert photos[0]["event_title"] == "Filmy Shaam 2026"
+
+    # Verify emoji + cover round-trip through .framefind.zip bundle
+    bundle_path = tmp_path / "filmy.framefind.zip"
+    export_event_bundle(test_db, ev["id"], test_settings.insightface_model, bundle_path)
+    imported = import_event_bundle(
+        test_db,
+        bundle_path,
+        expected_model=test_settings.insightface_model,
+        max_total_uncompressed_bytes=50 * 1024 * 1024,
+        slug_override="filmy-imported",
+    )
+    assert imported["emoji"] == "🍿"
+    assert imported["title"] == "Filmy Shaam 2026"
+    assert imported["cover_url"] == "/api/events/filmy-imported/cover"
+
+    # Delete cover works
+    del_resp = client.delete(f"/api/admin/events/{ev['id']}/cover", headers=admin_headers)
+    assert del_resp.status_code == 200
+    assert del_resp.json()["cover_url"] == ""
+    assert client.get("/api/events/fimly-shaam/cover").status_code == 404

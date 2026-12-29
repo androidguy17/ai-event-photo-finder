@@ -368,6 +368,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
             <BrandMark className="h-10 w-10 shrink-0 rounded-xl shadow-brutal-sm" />
             <div className="min-w-0 leading-tight">
               <span className="block truncate font-display text-base sm:text-lg font-bold text-ink">
+                {event.emoji ? `${event.emoji} ` : ""}
                 {event.title}
               </span>
               <span className="block text-[11px] font-medium text-muted">
@@ -389,8 +390,8 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
           <section className="overflow-hidden rounded-2xl border-[1.5px] border-ink bg-surface shadow-brutal-lg">
             <div className="aspect-[2.15/1] w-full overflow-hidden bg-cream">
               <img
-                src="/brand/event-banner.webp"
-                alt="BITSoM event celebration illustration"
+                src={event.cover_url || "/brand/event-banner.webp"}
+                alt={`${event.title} banner`}
                 className="h-full w-full object-cover object-center"
               />
             </div>

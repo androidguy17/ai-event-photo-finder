@@ -272,6 +272,10 @@ def create_app(
     async def list_public_events() -> dict[str, Any]:
         return {"events": db.list_events(public_only=True)}
 
+    @app.get("/api/events/highlights")
+    async def list_event_highlights(limit: int = Query(default=12, ge=1, le=24)) -> dict[str, Any]:
+        return {"photos": db.list_highlight_thumbnails(limit=limit)}
+
     @app.get("/api/events/{slug}")
     async def get_public_event(slug: str) -> dict[str, Any]:
         event = db.get_event_by_slug(slug)
@@ -282,12 +286,25 @@ def create_app(
             "title": event["title"],
             "description": event["description"],
             "event_date": event["event_date"],
+            "emoji": event.get("emoji", ""),
+            "cover_url": event.get("cover_url", ""),
             "photo_count": event["photo_count"],
             "face_count": event["face_count"],
             "default_threshold": app_cfg.default_match_threshold,
             "max_selfies": MAX_SELFIES_PER_SEARCH,
             "presets": [dict(p) for p in MATCH_THRESHOLD_PRESETS],
         }
+
+    @app.get("/api/events/{slug}/cover")
+    async def get_event_cover_image(slug: str) -> Response:
+        cover = db.get_event_cover(slug)
+        if cover is None:
+            raise HTTPException(status_code=404, detail="Event cover not found.")
+        return Response(
+            content=cover,
+            media_type="image/webp",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     @app.get("/api/events/{slug}/photos/{photo_id}/thumb")
     async def get_photo_thumbnail(slug: str, photo_id: int) -> Response:
@@ -536,6 +553,7 @@ def create_app(
                 title=body.title,
                 description=body.description,
                 event_date=body.event_date,
+                emoji=body.emoji,
                 ingestion_mode=body.ingestion_mode,
                 source_config=body.source_config,
                 min_confidence=body.min_confidence,
@@ -554,6 +572,44 @@ def create_app(
         if updated is None:
             raise HTTPException(status_code=404, detail="Event not found.")
         await _sync_db_to_gcs()
+        return updated
+
+    @app.post("/api/admin/events/{event_id}/cover", dependencies=[Depends(require_admin)])
+    async def admin_upload_event_cover(
+        event_id: int,
+        file: UploadFile = File(...),
+    ) -> dict[str, Any]:
+        event = db.get_event_by_id(event_id)
+        if event is None:
+            await file.close()
+            raise HTTPException(status_code=404, detail="Event not found.")
+        max_bytes = 10 * 1024 * 1024
+        try:
+            raw = await file.read(max_bytes + 1)
+            if not raw:
+                raise HTTPException(status_code=400, detail="Empty image file.")
+            if len(raw) > max_bytes:
+                raise HTTPException(status_code=413, detail="Cover image must be under 10 MB.")
+            webp = await asyncio.to_thread(_encode_selfie_webp, raw, 640, 82)
+            if not webp:
+                raise HTTPException(status_code=400, detail="Could not read uploaded image.")
+            db.set_event_cover(event_id, webp)
+            await _sync_db_to_gcs()
+            updated = db.get_event_by_id(event_id)
+            assert updated is not None
+            return updated
+        finally:
+            await file.close()
+
+    @app.delete("/api/admin/events/{event_id}/cover", dependencies=[Depends(require_admin)])
+    async def admin_delete_event_cover(event_id: int) -> dict[str, Any]:
+        event = db.get_event_by_id(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        db.set_event_cover(event_id, None)
+        await _sync_db_to_gcs()
+        updated = db.get_event_by_id(event_id)
+        assert updated is not None
         return updated
 
     @app.delete("/api/admin/events/{event_id}", dependencies=[Depends(require_admin)])

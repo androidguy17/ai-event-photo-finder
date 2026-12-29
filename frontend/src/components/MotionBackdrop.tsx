@@ -378,7 +378,7 @@ export const MotionBackdrop: React.FC<MotionBackdropProps> = ({ highlights = [] 
       </div>
 
       {/* === 4. LOWER DIAGONAL END-TO-END CLOTHESLINE (sweeping edge-to-edge across the open lower stage!) === */}
-      <div className="absolute -left-[18vw] bottom-[106px] sm:bottom-[92px] w-[136vw] -rotate-[6.5deg] opacity-95">
+      <div className="absolute -left-[18vw] bottom-[38px] sm:bottom-[46px] lg:bottom-[54px] w-[136vw] -rotate-[6.5deg] opacity-95">
         <div className="relative pt-7 pb-3">
           {/* Thick darkroom wire (behind clips & selection tags) */}
           <div className="absolute inset-x-0 top-[24px] h-[2.5px] bg-ink/90 shadow-[0_1.5px_0_rgba(24,24,27,0.16)] z-0" />

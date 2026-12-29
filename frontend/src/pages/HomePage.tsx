@@ -264,12 +264,14 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
         </motion.section>
 
         {/* Open lower canvas window so the giant diagonal end-to-end Polaroid clothesline
-            sweeps across in full glory on both mobile and desktop before the footer */}
-        <div aria-hidden="true" className="min-h-[140px] sm:min-h-[220px] flex-1" />
-
-        {/* Share to WhatsApp + App Link Footer */}
-        <ShareFooter />
+            sweeps across in full glory on both mobile and desktop above the WhatsApp share box */}
+        <div aria-hidden="true" className="min-h-[240px] sm:min-h-[290px] lg:min-h-[330px] flex-1" />
         </main>
+      </div>
+
+      {/* Share to WhatsApp + App Link Footer positioned cleanly under the hanging photos */}
+      <div className="relative z-20 mx-auto w-full max-w-[560px] px-4 pt-2 pb-8">
+        <ShareFooter />
       </div>
     </div>
   );

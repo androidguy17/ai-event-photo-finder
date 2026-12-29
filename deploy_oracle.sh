@@ -80,8 +80,8 @@ if [ -z "$SUBNET_ID" ] || [ "$SUBNET_ID" = "null" ]; then
 fi
 
 echo "[3/5] Preparing SSH key & startup script..."
-KEY="$HOME/.ssh/framefind_ed25519"
-[ -f "$KEY" ] || ssh-keygen -t ed25519 -f "$KEY" -N "" >/dev/null
+KEY="$HOME/.ssh/framefind_rsa"
+[ -f "$KEY" ] || ssh-keygen -t rsa -b 4096 -f "$KEY" -N "" >/dev/null
 
 UD="$(mktemp /tmp/framefind-user-data.XXXXXX.sh)"
 trap 'rm -f "$UD"' EXIT

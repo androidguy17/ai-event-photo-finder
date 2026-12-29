@@ -926,6 +926,63 @@ export async function adminRenewSession(
   );
 }
 
+export interface CredentialsSettingsResponse {
+  m365_auto: {
+    configured: boolean;
+    email: string;
+    source: "admin_db" | "env" | "none";
+    updated_at: string;
+  };
+  admin_password_overridden: boolean;
+}
+
+export async function adminGetCredentialsSettings(): Promise<CredentialsSettingsResponse> {
+  return handleJson<CredentialsSettingsResponse>(
+    await fetch("/api/admin/settings/credentials", { credentials: "include" })
+  );
+}
+
+export async function adminUpdateM365AutoSettings(payload: {
+  email: string;
+  password?: string;
+  test_now?: boolean;
+}): Promise<{
+  m365_auto: CredentialsSettingsResponse["m365_auto"];
+  renew_results: SessionRenewResult[] | null;
+}> {
+  return handleJson(
+    await fetch("/api/admin/settings/m365-auto", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function adminClearM365AutoSettings(): Promise<void> {
+  await handleJson(
+    await fetch("/api/admin/settings/m365-auto", {
+      method: "DELETE",
+      credentials: "include",
+    })
+  );
+}
+
+export async function adminUpdateDashboardPassword(payload: {
+  current_password: string;
+  new_password: string;
+}): Promise<void> {
+  await handleJson(
+    await fetch("/api/admin/settings/admin-password", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
 export async function adminExportSession(sessionId: number): Promise<{
   session_id: number;
   storage_state: Record<string, unknown>;

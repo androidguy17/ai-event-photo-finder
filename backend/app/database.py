@@ -132,6 +132,12 @@ CREATE TABLE IF NOT EXISTS search_selfies (
 );
 
 CREATE INDEX IF NOT EXISTS idx_search_selfies_event ON search_selfies(event_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value_enc TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -988,6 +994,48 @@ class Database:
     def delete_browser_session(self, session_id: int) -> bool:
         with self._lock, self.connect() as conn:
             cur = conn.execute("DELETE FROM browser_sessions WHERE id = ?", (session_id,))
+            return cur.rowcount > 0
+
+    # ------------------------------------------------------------------
+    # Encrypted App Settings (M365 auto-login override, admin password override)
+    # ------------------------------------------------------------------
+    def set_encrypted_setting(self, key: str, value: dict[str, Any]) -> str:
+        payload = json.dumps(value).encode("utf-8")
+        encrypted = self._fernet.encrypt(payload).decode("ascii")
+        now = utc_now_iso()
+        with self._lock, self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value_enc, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value_enc = excluded.value_enc,
+                    updated_at = excluded.updated_at
+                """,
+                (key, encrypted, now),
+            )
+        return now
+
+    def get_encrypted_setting(self, key: str) -> tuple[dict[str, Any], str] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT value_enc, updated_at FROM app_settings WHERE key = ?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            decrypted = self._fernet.decrypt(row["value_enc"].encode("ascii"))
+            data = json.loads(decrypted.decode("utf-8"))
+            if not isinstance(data, dict):
+                return None
+            return data, str(row["updated_at"] or "")
+        except (InvalidToken, ValueError):
+            return None
+
+    def delete_encrypted_setting(self, key: str) -> bool:
+        with self._lock, self.connect() as conn:
+            cur = conn.execute("DELETE FROM app_settings WHERE key = ?", (key,))
             return cur.rowcount > 0
 
     # ------------------------------------------------------------------

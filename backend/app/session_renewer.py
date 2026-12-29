@@ -505,14 +505,24 @@ class SessionRenewer:
         self._last_status: dict[int, dict[str, Any]] = {}
 
     def has_auto_credentials(self) -> bool:
-        email = (os.getenv("M365_AUTO_EMAIL", "") or self.cfg.m365_auto_email).strip()
-        password = (os.getenv("M365_AUTO_PASSWORD", "") or self.cfg.m365_auto_password).strip()
+        email, password = self._auto_credentials()
         return bool(email and password)
 
     def _auto_credentials(self) -> tuple[str, str]:
+        stored = self.db.get_encrypted_setting("m365_auto_credentials")
+        if stored is not None:
+            data, _ = stored
+            db_email = str(data.get("email") or "").strip()
+            db_password = str(data.get("password") or "").strip()
+            if db_email and db_password:
+                return db_email, db_password
         email = (os.getenv("M365_AUTO_EMAIL", "") or self.cfg.m365_auto_email).strip()
         password = (os.getenv("M365_AUTO_PASSWORD", "") or self.cfg.m365_auto_password).strip()
         return email, password
+
+    def reset_cooldowns(self) -> None:
+        self._last_failed_renew.clear()
+        self._last_bootstrap_fail = (0.0, 0.0)
 
     def _record_failure(self, session_id: int, reason: str) -> float:
         cooldown = 300.0 if reason in {"invalid_credentials", "account_locked", "mfa_required"} else 60.0

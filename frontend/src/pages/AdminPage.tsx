@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, KeyRound, Loader2, LogOut, Plus, Upload } from "lucide-react";
+import { ChevronDown, KeyRound, Loader2, LogOut, Plus, Settings, Upload } from "lucide-react";
 import { toast } from "sonner";
 import {
   adminCancelJob,
@@ -43,6 +43,7 @@ import {
 } from "../components/ui/drawer";
 import { AdminLogin } from "./admin/AdminLogin";
 import { CreateEventDialog } from "./admin/CreateEventDialog";
+import { CredentialsDialog } from "./admin/CredentialsDialog";
 import { EventSidebar } from "./admin/EventSidebar";
 import { EventWorkspace } from "./admin/EventWorkspace";
 import { ImportEventDialog } from "./admin/ImportEventDialog";
@@ -65,6 +66,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [credentialsDialogOpen, setCredentialsDialogOpen] = useState(false);
   const [exportingBundle, setExportingBundle] = useState(false);
 
   // Per-event indexing controls
@@ -571,6 +573,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
               type="button"
               variant="outline"
               size="sm"
+              onClick={() => setCredentialsDialogOpen(true)}
+              title="Change M365 auto-renewal login or admin password"
+            >
+              <Settings className="h-3.5 w-3.5 text-ink" />
+              <span className="hidden sm:inline">Settings</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setBrowserModalOpen(true)}
             >
               <KeyRound className="h-3.5 w-3.5 text-accent" />
@@ -763,6 +775,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
         serverModel={me.face_engine.model}
         onOpenChange={setImportDialogOpen}
         onImport={handleImportEvent}
+      />
+
+      <CredentialsDialog
+        open={credentialsDialogOpen}
+        onOpenChange={setCredentialsDialogOpen}
+        onUpdated={refreshData}
       />
 
       <LiveBrowserModal

@@ -324,9 +324,20 @@ def create_app(
     # ------------------------------------------------------------------
     # Admin Auth
     # ------------------------------------------------------------------
+    def _get_admin_password_override() -> str:
+        stored = db.get_encrypted_setting("admin_password_override")
+        if stored is None:
+            return ""
+        data, _ = stored
+        return str(data.get("password") or "")
+
     @app.post("/api/admin/login")
     async def admin_login(body: LoginRequest, response: Response) -> dict[str, Any]:
-        if not verify_admin_secret(body.password, app_cfg):
+        if not verify_admin_secret(
+            body.password,
+            app_cfg,
+            db_override_password=_get_admin_password_override(),
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid admin password or token.",
@@ -1204,6 +1215,127 @@ def create_app(
         if state is None:
             raise HTTPException(status_code=404, detail="Session not found.")
         return {"session_id": session_id, "storage_state": state}
+
+    @app.get("/api/admin/settings/credentials", dependencies=[Depends(require_admin)])
+    async def admin_get_credentials_settings() -> dict[str, Any]:
+        stored_m365 = db.get_encrypted_setting("m365_auto_credentials")
+        env_email = (os.getenv("M365_AUTO_EMAIL", "") or app_cfg.m365_auto_email).strip()
+        env_pw = (os.getenv("M365_AUTO_PASSWORD", "") or app_cfg.m365_auto_password).strip()
+        if stored_m365 is not None and stored_m365[0].get("email") and stored_m365[0].get("password"):
+            m365_info = {
+                "configured": True,
+                "email": str(stored_m365[0].get("email") or ""),
+                "source": "admin_db",
+                "updated_at": stored_m365[1],
+            }
+        elif env_email and env_pw:
+            m365_info = {
+                "configured": True,
+                "email": env_email,
+                "source": "env",
+                "updated_at": "",
+            }
+        else:
+            m365_info = {
+                "configured": False,
+                "email": "",
+                "source": "none",
+                "updated_at": "",
+            }
+        stored_admin = db.get_encrypted_setting("admin_password_override")
+        return {
+            "m365_auto": m365_info,
+            "admin_password_overridden": bool(stored_admin and stored_admin[0].get("password")),
+        }
+
+    @app.put("/api/admin/settings/m365-auto", dependencies=[Depends(require_admin)])
+    async def admin_update_m365_auto_settings(request: Request) -> dict[str, Any]:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Invalid JSON body.")
+
+        email = str(body.get("email") or "").strip()
+        password = str(body.get("password") or "").strip()
+        test_now = bool(body.get("test_now", False))
+        if not email or "@" not in email:
+            raise HTTPException(status_code=400, detail="Enter a valid Microsoft 365 email address.")
+
+        if not password:
+            # Allow updating email while keeping previously saved password
+            existing_db = db.get_encrypted_setting("m365_auto_credentials")
+            if existing_db and existing_db[0].get("password"):
+                password = str(existing_db[0]["password"])
+            else:
+                env_pw = (os.getenv("M365_AUTO_PASSWORD", "") or app_cfg.m365_auto_password).strip()
+                if env_pw:
+                    password = env_pw
+        if not password:
+            raise HTTPException(status_code=400, detail="Password is required.")
+
+        updated_at = db.set_encrypted_setting(
+            "m365_auto_credentials",
+            {"email": email, "password": password},
+        )
+        session_renewer.reset_cooldowns()
+        await _sync_db_to_gcs()
+
+        renew_results: list[dict[str, Any]] | None = None
+        if test_now:
+            renew_results = await asyncio.to_thread(session_renewer.check_and_renew_all)
+            if any(r.get("renewed") for r in renew_results):
+                await _sync_db_to_gcs()
+
+        return {
+            "m365_auto": {
+                "configured": True,
+                "email": email,
+                "source": "admin_db",
+                "updated_at": updated_at,
+            },
+            "renew_results": renew_results,
+        }
+
+    @app.delete("/api/admin/settings/m365-auto", dependencies=[Depends(require_admin)])
+    async def admin_clear_m365_auto_settings() -> dict[str, Any]:
+        db.delete_encrypted_setting("m365_auto_credentials")
+        session_renewer.reset_cooldowns()
+        await _sync_db_to_gcs()
+        return {"ok": True}
+
+    @app.put("/api/admin/settings/admin-password", dependencies=[Depends(require_admin)])
+    async def admin_update_dashboard_password(
+        request: Request,
+        response: Response,
+    ) -> dict[str, Any]:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Invalid JSON body.")
+
+        current_pw = str(body.get("current_password") or "")
+        new_pw = str(body.get("new_password") or "").strip()
+        if not verify_admin_secret(
+            current_pw,
+            app_cfg,
+            db_override_password=_get_admin_password_override(),
+        ):
+            raise HTTPException(status_code=400, detail="Current admin password is incorrect.")
+        if len(new_pw) < 6:
+            raise HTTPException(
+                status_code=400,
+                detail="New admin password must be at least 6 characters.",
+            )
+
+        db.set_encrypted_setting("admin_password_override", {"password": new_pw})
+        token = create_session_token(app_cfg)
+        set_admin_cookie(response, token, app_cfg)
+        await _sync_db_to_gcs()
+        return {"ok": True}
 
     @app.post("/api/admin/sessions/import", dependencies=[Depends(require_admin)], status_code=201)
     async def admin_import_session(body: SessionImportRequest) -> dict[str, Any]:

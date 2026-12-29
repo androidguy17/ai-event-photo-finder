@@ -32,12 +32,18 @@ def _sign(payload_b64: str, secret: str) -> str:
     return _b64url_encode(sig)
 
 
-def verify_admin_secret(candidate: str, cfg: Settings = settings) -> bool:
+def verify_admin_secret(
+    candidate: str,
+    cfg: Settings = settings,
+    *,
+    db_override_password: str = "",
+) -> bool:
     if not candidate:
         return False
     valid = False
-    if cfg.admin_password:
-        valid = hmac.compare_digest(candidate, cfg.admin_password) or valid
+    active_password = db_override_password or cfg.admin_password
+    if active_password:
+        valid = hmac.compare_digest(candidate, active_password) or valid
     if cfg.admin_token:
         valid = hmac.compare_digest(candidate, cfg.admin_token) or valid
     return valid

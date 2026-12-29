@@ -194,3 +194,60 @@ def test_zip_streamer_bootstraps_when_no_session_and_handles_failure_cleanly(tmp
     )
     assert media == "image/jpeg"
     assert data == jpeg
+
+
+def test_admin_can_update_m365_credentials_and_admin_password(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from tests.conftest import FakeFaceEngine
+
+    cfg = Settings(
+        data_dir=tmp_path / "creds_data",
+        frontend_dist=tmp_path / "no_dist",
+        admin_password="old-admin-password",
+        session_secret="creds-secret-key",
+    )
+    app = create_app(cfg=cfg, face_engine=FakeFaceEngine())
+
+    with TestClient(app) as client:
+        assert client.get("/api/admin/settings/credentials").status_code == 401
+        assert client.post("/api/admin/login", json={"password": "old-admin-password"}).status_code == 200
+
+        # Save M365 auto-renewal credentials (never returns password in response)
+        r = client.put(
+            "/api/admin/settings/m365-auto",
+            json={"email": "student@bitsom.edu.in", "password": "MySecretPassword123", "test_now": False},
+        )
+        assert r.status_code == 200
+        assert r.json()["m365_auto"]["email"] == "student@bitsom.edu.in"
+        assert r.json()["m365_auto"]["source"] == "admin_db"
+        assert "MySecretPassword123" not in r.text
+
+        # Verify renewer picks up DB credentials
+        assert app.state.session_renewer._auto_credentials() == ("student@bitsom.edu.in", "MySecretPassword123")
+
+        # Update email while keeping password
+        r2 = client.put(
+            "/api/admin/settings/m365-auto",
+            json={"email": "new@bitsom.edu.in", "test_now": False},
+        )
+        assert r2.status_code == 200
+        assert app.state.session_renewer._auto_credentials() == ("new@bitsom.edu.in", "MySecretPassword123")
+
+        # Change admin dashboard password
+        bad_pw = client.put(
+            "/api/admin/settings/admin-password",
+            json={"current_password": "wrong", "new_password": "new-admin-password"},
+        )
+        assert bad_pw.status_code == 400
+
+        good_pw = client.put(
+            "/api/admin/settings/admin-password",
+            json={"current_password": "old-admin-password", "new_password": "new-admin-password"},
+        )
+        assert good_pw.status_code == 200
+
+        # Old password rejected, new password accepted
+        client.post("/api/admin/logout")
+        assert client.post("/api/admin/login", json={"password": "old-admin-password"}).status_code == 401
+        assert client.post("/api/admin/login", json={"password": "new-admin-password"}).status_code == 200

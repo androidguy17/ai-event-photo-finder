@@ -185,6 +185,40 @@ export const PhotoModal: React.FC<PhotoModalProps> = ({
         ],
       }}
       render={{
+        slideHeader: ({ slide }) => {
+          const slidePhotoId = (slide as { photoId?: number }).photoId;
+          if (!slidePhotoId || !activePhoto || slidePhotoId !== activePhoto.photo_id) {
+            return null;
+          }
+          const state = hdStates[slidePhotoId] || "idle";
+          if (state !== "loading") return null;
+          return (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/50 backdrop-blur-[3px] px-4"
+            >
+              <div className="flex w-full max-w-[270px] flex-col items-center gap-2.5 rounded-2xl border-[2px] border-ink bg-[#18181F]/95 px-5 py-4 text-center shadow-[4px_4px_0_#FFE047]">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full border-[1.5px] border-[#FFE047]/60 bg-[#FFE047]/15">
+                  <Loader2 className="h-5 w-5 animate-spin text-[#FFE047]" />
+                </div>
+                <div className="space-y-0.5">
+                  <p className="font-display text-sm font-extrabold tracking-tight text-white">
+                    Loading Full HD…
+                  </p>
+                  <p className="text-[11px] font-medium text-white/70">
+                    {activePhoto.width > 0 && activePhoto.height > 0
+                      ? `Fetching ${activePhoto.width}×${activePhoto.height} original`
+                      : "Fetching full-resolution original"}
+                  </p>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full border border-white/20 bg-white/10">
+                  <div className="h-full w-full brutal-stripes" />
+                </div>
+              </div>
+            </div>
+          );
+        },
         slideFooter: ({ slide }) => {
           const slidePhotoId = (slide as { photoId?: number }).photoId;
           const matched = photos.find((p) => p.photo_id === slidePhotoId);

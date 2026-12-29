@@ -136,20 +136,27 @@ function useCountUp(
   disabled: boolean
 ): number {
   const [value, setValue] = useState(disabled ? target : 0);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const lastTriggerRef = useRef(triggerKey);
 
   useEffect(() => {
     if (disabled || target <= 0) {
       setValue(target);
       return;
     }
+    const isFreshCycle = lastTriggerRef.current !== triggerKey;
+    lastTriggerRef.current = triggerKey;
+    const fromVal = isFreshCycle ? 0 : Math.min(valueRef.current, target);
+
     let rafId = 0;
     const start = performance.now();
-    setValue(0);
+    setValue(fromVal);
 
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / durationMs);
       const eased = 1 - Math.pow(1 - t, 3);
-      setValue(Math.round(eased * target));
+      setValue(Math.round(fromVal + eased * (target - fromVal)));
       if (t < 1) {
         rafId = window.requestAnimationFrame(tick);
       }
@@ -682,9 +689,11 @@ const FigmaEditorialTextStage: React.FC<{
   const words = useMemo(
     () =>
       phrase.isPhotoCount
-        ? ["IN", `${animatedPhotoCount.toLocaleString()}+`, "PHOTOS"]
+        ? totalPhotos > 0
+          ? ["IN", `${animatedPhotoCount.toLocaleString()}+`, "PHOTOS"]
+          : ["IN", "ALL", "PHOTOS"]
         : phrase.words,
-    [phrase, animatedPhotoCount]
+    [phrase, animatedPhotoCount, totalPhotos]
   );
 
   useEffect(() => {
@@ -1029,10 +1038,9 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  const targetPhotoCount = totalPhotos > 0 ? totalPhotos : 1000;
   const animatedHeroPhotos = useCountUp(
-    targetPhotoCount,
-    1400,
+    totalPhotos,
+    850,
     countRunKey,
     Boolean(prefersReduced)
   );

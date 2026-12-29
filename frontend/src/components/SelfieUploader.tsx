@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Camera, CheckCircle2, ImagePlus, Plus, X } from "lucide-react";
+import { Camera, CheckCircle2, ImagePlus, Loader2, Plus, X } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
@@ -64,6 +64,52 @@ export const SelfieUploader: React.FC<SelfieUploaderProps> = ({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const libraryInputRef = useRef<HTMLInputElement | null>(null);
   const [unrenderableIds, setUnrenderableIds] = useState<Record<string, boolean>>({});
+  const [convertedUrls, setConvertedUrls] = useState<Record<string, string>>({});
+  const [convertingIds, setConvertingIds] = useState<Record<string, boolean>>({});
+  const convertedUrlsRef = useRef<Record<string, string>>({});
+  const requestedIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return () => {
+      Object.values(convertedUrlsRef.current).forEach((u) => URL.revokeObjectURL(u));
+      convertedUrlsRef.current = {};
+    };
+  }, []);
+
+  const requestServerPreview = async (item: SelfieItem) => {
+    if (requestedIdsRef.current.has(item.id)) return;
+    requestedIdsRef.current.add(item.id);
+    setConvertingIds((prev) => ({ ...prev, [item.id]: true }));
+    try {
+      const form = new FormData();
+      form.append("file", item.file);
+      const resp = await fetch("/api/preview-image", {
+        method: "POST",
+        body: form,
+      });
+      if (!resp.ok) {
+        setUnrenderableIds((prev) => ({ ...prev, [item.id]: true }));
+        return;
+      }
+      const blob = await resp.blob();
+      if (!blob.size || !blob.type.startsWith("image/")) {
+        setUnrenderableIds((prev) => ({ ...prev, [item.id]: true }));
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      convertedUrlsRef.current[item.id] = url;
+      setConvertedUrls((prev) => ({ ...prev, [item.id]: url }));
+      setUnrenderableIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+    } catch {
+      setUnrenderableIds((prev) => ({ ...prev, [item.id]: true }));
+    } finally {
+      setConvertingIds((prev) => ({ ...prev, [item.id]: false }));
+    }
+  };
 
   const remaining = Math.max(0, maxSelfies - items.length);
   const isFull = remaining === 0;
@@ -168,7 +214,14 @@ export const SelfieUploader: React.FC<SelfieUploaderProps> = ({
                       transition={{ duration: 0.16 }}
                       className="relative h-full w-full overflow-hidden rounded-xl border-[1.5px] border-ink bg-surface shadow-brutal-xs"
                     >
-                      {unrenderableIds[item.id] ? (
+                      {convertingIds[item.id] ? (
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-lavender/45 px-2 text-center">
+                          <Loader2 className="h-5 w-5 animate-spin text-accent" />
+                          <span className="text-[10px] font-bold text-ink">
+                            Previewing HEIC…
+                          </span>
+                        </div>
+                      ) : unrenderableIds[item.id] ? (
                         <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-lavender/45 px-2 text-center">
                           <CheckCircle2 className="h-5 w-5 text-mint-ink" />
                           <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-butter">
@@ -180,11 +233,15 @@ export const SelfieUploader: React.FC<SelfieUploaderProps> = ({
                         </div>
                       ) : (
                         <img
-                          src={item.previewUrl}
+                          src={convertedUrls[item.id] || item.previewUrl}
                           alt={`Uploaded selfie ${idx + 1}`}
-                          onError={() =>
-                            setUnrenderableIds((prev) => ({ ...prev, [item.id]: true }))
-                          }
+                          onError={() => {
+                            if (!convertedUrls[item.id]) {
+                              void requestServerPreview(item);
+                            } else {
+                              setUnrenderableIds((prev) => ({ ...prev, [item.id]: true }));
+                            }
+                          }}
                           className="h-full w-full object-cover object-[50%_20%]"
                         />
                       )}

@@ -417,6 +417,30 @@ def create_app(
             headers={"Cache-Control": "public, max-age=86400"},
         )
 
+    @app.post("/api/preview-image")
+    async def preview_uploaded_image(file: UploadFile = File(...)) -> Response:
+        """RAM-only preview converter (e.g. iOS .heic/.heif -> WebP) for browsers that cannot render HEIC natively."""
+        max_bytes = app_cfg.max_selfie_upload_mb * 1024 * 1024
+        try:
+            raw = await file.read(max_bytes + 1)
+            if not raw:
+                raise HTTPException(status_code=400, detail="Empty image.")
+            if len(raw) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Image exceeds {app_cfg.max_selfie_upload_mb} MB limit.",
+                )
+            webp = await asyncio.to_thread(_encode_selfie_webp, raw, 480, 82)
+            if not webp:
+                raise HTTPException(status_code=400, detail="Could not decode image preview.")
+            return Response(
+                content=webp,
+                media_type="image/webp",
+                headers={"Cache-Control": "no-store"},
+            )
+        finally:
+            await file.close()
+
     @app.post("/api/events/{slug}/track")
     async def track_event_analytics(
         slug: str,

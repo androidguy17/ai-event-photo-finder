@@ -31,12 +31,11 @@ const REEL_FRAMES_BOTTOM = [
 ];
 
 const DYNAMIC_STATEMENTS = [
-  { text: "Find yourself in the crowd.", highlight: "bg-butter" },
-  { text: "No more scrolling 1,000+ photos.", highlight: "bg-lavender" },
-  { text: "One selfie. Every candid.", highlight: "bg-mint" },
-  { text: "Spot your gang in seconds.", highlight: "bg-peach" },
-  { text: "From film roll to camera roll.", highlight: "bg-butter" },
-  { text: "Find you. Save fast.", highlight: "bg-mint" },
+  { top: "FIND", boxed: "YOURSELF", after: "FAST.", tag: "FACE-LOCK · 98%" },
+  { top: "ONE SELFIE.", boxed: "EVERY", after: "PHOTO.", tag: "AI MATCH · 99%" },
+  { top: "SKIP THE", boxed: "1,000+", after: "SCROLL.", tag: "INSTANT · 1s" },
+  { top: "SPOT", boxed: "YOUR GANG", after: "NOW.", tag: "GROUP SHOT" },
+  { top: "FILM ROLL TO", boxed: "GALLERY", after: "DROP.", tag: "NO ZIP" },
 ];
 
 /** Single 35mm cinema frame cell with its OWN sprocket holes + black borders,
@@ -201,27 +200,60 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
           <MovingFilmReel frames={REEL_FRAMES_BOTTOM} reverse paused={Boolean(prefersReduced)} />
         </div>
 
-        {/* === CENTER BACKGROUND: DYNAMIC ROTATING FUN STATEMENTS === */}
-        <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center px-[96px] sm:px-[122px]">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeStatement.text}
-              initial={{ opacity: 0, y: 10, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.95 }}
-              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              className="text-center"
-            >
-              <span
-                className={cn(
-                  "inline-block rounded-xl border-[1.5px] border-ink px-3 py-1.5 font-display text-[14px] sm:text-[17px] font-bold leading-snug text-ink shadow-brutal-xs",
-                  activeStatement.highlight
-                )}
+        {/* === CENTER BACKGROUND: DARK BADGE + FACE-LOCK BOUNDING-BOX TYPOGRAPHY === */}
+        <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center px-[96px] sm:px-[116px]">
+          <div className="rounded-2xl border-[1.5px] border-ink bg-[#121216]/95 px-3 py-2.5 sm:px-4 sm:py-3 shadow-[3.5px_3.5px_0_#F57E10] text-center">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeStatement.top + activeStatement.boxed}
+                initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="flex flex-col items-center gap-1.5"
               >
-                {activeStatement.text}
-              </span>
-            </motion.div>
-          </AnimatePresence>
+                <p className="font-display text-[13px] sm:text-[17px] font-bold uppercase leading-none tracking-tight text-white whitespace-nowrap">
+                  {activeStatement.top}
+                </p>
+
+                <div className="flex items-center justify-center gap-1.5 sm:gap-2">
+                  {/* Blue Figma/AI Face-Lock Bounding Box */}
+                  <span className="relative inline-block border-[1.75px] border-[#3B82F6] bg-[#3B82F6]/20 px-1.5 py-[2px] -rotate-1">
+                    <span className="absolute -top-3 -left-1 rounded-[3px] bg-[#3B82F6] px-1 py-[0.5px] font-display text-[7px] sm:text-[8px] font-bold tracking-wider text-white whitespace-nowrap">
+                      {activeStatement.tag}
+                    </span>
+                    <span className="absolute -left-1 -top-1 h-2 w-2 border-[1.5px] border-[#3B82F6] bg-white" />
+                    <span className="absolute -right-1 -top-1 h-2 w-2 border-[1.5px] border-[#3B82F6] bg-white" />
+                    <span className="absolute -bottom-1 -left-1 h-2 w-2 border-[1.5px] border-[#3B82F6] bg-white" />
+                    <span className="absolute -bottom-1 -right-1 h-2 w-2 border-[1.5px] border-[#3B82F6] bg-white" />
+                    <span className="font-display text-[13px] sm:text-[17px] font-bold uppercase leading-none text-butter whitespace-nowrap">
+                      {activeStatement.boxed}
+                    </span>
+                    {!prefersReduced && (
+                      <motion.svg
+                        viewBox="0 0 24 24"
+                        animate={{ x: [0, 4, 0], y: [0, 3, 0] }}
+                        transition={{ duration: 2.0, repeat: Infinity, ease: "easeInOut" }}
+                        className="absolute -bottom-3 -right-3 h-4 w-4 drop-shadow-[1px_1px_0_#000]"
+                      >
+                        <path
+                          d="M4 3L20 11L12.5 13L9.5 20L4 3Z"
+                          fill="#FCE38A"
+                          stroke="#18181B"
+                          strokeWidth="2.2"
+                          strokeLinejoin="round"
+                        />
+                      </motion.svg>
+                    )}
+                  </span>
+
+                  <span className="font-display text-[13px] sm:text-[17px] font-bold uppercase leading-none tracking-tight text-white whitespace-nowrap">
+                    {activeStatement.after}
+                  </span>
+                </div>
+              </motion.div>
+            </AnimatePresence>
+          </div>
         </div>
 
         {/* === LEFT: SOLID OPAQUE "YOUR SELFIE" REFERENCE CARD (static, scanned by Bot A!) === */}

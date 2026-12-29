@@ -257,7 +257,7 @@ class SelfieMatcher:
             "reference_warnings": filtered_warnings,
             "match_count": len(matches),
             "matches": matches,
-            "privacy_note": "Your selfies are processed temporarily in memory and discarded immediately.",
+            "privacy_note": "Search selfies are temporarily logged for organizer review and testing.",
         }
 
     def match_embedding(

@@ -58,6 +58,12 @@ class DownloadSelectedRequest(BaseModel):
     photo_ids: list[int] = Field(..., min_length=1, max_length=500)
 
 
+class TrackAnalyticsRequest(BaseModel):
+    event_type: Literal["page_view", "open_original", "gallery_save", "photo_download"]
+    photo_id: int | None = None
+    photo_count: int | None = Field(default=None, ge=0, le=500)
+
+
 class BrowserStartRequest(BaseModel):
     url: str = "https://login.microsoftonline.com"
     label: str = "Microsoft 365 Organizer Session"

@@ -102,6 +102,34 @@ CREATE TABLE IF NOT EXISTS index_jobs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_event_id ON index_jobs(event_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS analytics_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    visitor_hash TEXT NOT NULL DEFAULT '',
+    device_type TEXT NOT NULL DEFAULT 'unknown',
+    photo_id INTEGER,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_analytics_event_time ON analytics_events(event_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_analytics_event_type ON analytics_events(event_id, event_type);
+
+CREATE TABLE IF NOT EXISTS search_selfies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id INTEGER NOT NULL,
+    visitor_hash TEXT NOT NULL DEFAULT '',
+    match_count INTEGER NOT NULL DEFAULT 0,
+    threshold REAL NOT NULL DEFAULT 0.4,
+    image_webp BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_search_selfies_event ON search_selfies(event_id, id DESC);
 """
 
 
@@ -499,6 +527,223 @@ class Database:
             }
             for r in rows
         ]
+
+    def get_photo_for_download(self, event_id: int, photo_id: int) -> dict[str, Any] | None:
+        items = self.get_photos_for_download(event_id, [photo_id])
+        return items[0] if items else None
+
+    def save_search_selfie(
+        self,
+        *,
+        event_id: int,
+        visitor_hash: str,
+        match_count: int,
+        threshold: float,
+        image_webp: bytes,
+    ) -> int:
+        now = utc_now_iso()
+        with self._lock, self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO search_selfies (
+                    event_id, visitor_hash, match_count, threshold, image_webp, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (event_id, visitor_hash, match_count, float(threshold), image_webp, now),
+            )
+            return int(cur.lastrowid)
+
+    def get_search_selfie(self, event_id: int, selfie_id: int) -> bytes | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT image_webp FROM search_selfies WHERE event_id = ? AND id = ?",
+                (event_id, selfie_id),
+            ).fetchone()
+        if row is None or row["image_webp"] is None:
+            return None
+        return bytes(row["image_webp"])
+
+    def clear_search_selfies(self, event_id: int) -> int:
+        with self._lock, self.connect() as conn:
+            cur = conn.execute("DELETE FROM search_selfies WHERE event_id = ?", (event_id,))
+            return cur.rowcount
+
+    def record_analytics_event(
+        self,
+        *,
+        event_id: int,
+        event_type: str,
+        visitor_hash: str = "",
+        device_type: str = "unknown",
+        photo_id: int | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        now = utc_now_iso()
+        meta_json = json.dumps(meta or {})
+        with self._lock, self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO analytics_events (
+                    event_id, event_type, visitor_hash, device_type,
+                    photo_id, meta_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (event_id, event_type, visitor_hash, device_type, photo_id, meta_json, now),
+            )
+
+    def get_event_analytics(self, event_id: int, days: int = 14) -> dict[str, Any]:
+        from datetime import timedelta
+
+        event = self.get_event_by_id(event_id)
+        slug = event["slug"] if event else ""
+        today = datetime.now(timezone.utc).date()
+        date_keys = [(today - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
+        cutoff = f"{date_keys[0]}T00:00:00"
+
+        with self.connect() as conn:
+            summary_row = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS total_visits,
+                    COUNT(DISTINCT CASE WHEN visitor_hash != '' THEN visitor_hash END) AS unique_visitors,
+                    SUM(CASE WHEN event_type = 'search' THEN 1 ELSE 0 END) AS total_searches,
+                    SUM(CASE WHEN event_type = 'gallery_save' THEN 1 ELSE 0 END) AS gallery_saves,
+                    SUM(CASE WHEN event_type = 'zip_download' THEN 1 ELSE 0 END) AS zip_downloads,
+                    SUM(CASE WHEN event_type = 'photo_download' THEN 1 ELSE 0 END) AS full_res_downloads,
+                    SUM(CASE WHEN event_type = 'open_original' THEN 1 ELSE 0 END) AS open_originals
+                FROM analytics_events
+                WHERE event_id = ?
+                """,
+                (event_id,),
+            ).fetchone()
+
+            device_rows = conn.execute(
+                """
+                SELECT device_type, COUNT(*) AS cnt
+                FROM analytics_events
+                WHERE event_id = ? AND event_type IN ('page_view', 'search')
+                GROUP BY device_type
+                """,
+                (event_id,),
+            ).fetchall()
+
+            daily_rows = conn.execute(
+                """
+                SELECT substr(created_at, 1, 10) AS day,
+                       SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS visits,
+                       COUNT(DISTINCT CASE WHEN visitor_hash != '' THEN visitor_hash END) AS unique_visitors,
+                       SUM(CASE WHEN event_type = 'search' THEN 1 ELSE 0 END) AS searches,
+                       SUM(CASE WHEN event_type IN ('photo_download', 'zip_download', 'gallery_save') THEN 1 ELSE 0 END) AS downloads
+                FROM analytics_events
+                WHERE event_id = ? AND created_at >= ?
+                GROUP BY day
+                ORDER BY day ASC
+                """,
+                (event_id, cutoff),
+            ).fetchall()
+
+            top_photo_rows = conn.execute(
+                """
+                SELECT a.photo_id, p.filename, COUNT(*) AS cnt
+                FROM analytics_events a
+                JOIN photos p ON p.id = a.photo_id AND p.event_id = a.event_id
+                WHERE a.event_id = ?
+                  AND a.photo_id IS NOT NULL
+                  AND a.event_type IN ('photo_download', 'open_original')
+                GROUP BY a.photo_id, p.filename
+                ORDER BY cnt DESC, a.photo_id ASC
+                LIMIT 8
+                """,
+                (event_id,),
+            ).fetchall()
+
+            selfie_count_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM search_selfies WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+            recent_selfie_rows = conn.execute(
+                """
+                SELECT id, visitor_hash, match_count, threshold, created_at
+                FROM search_selfies
+                WHERE event_id = ?
+                ORDER BY id DESC
+                LIMIT 24
+                """,
+                (event_id,),
+            ).fetchall()
+
+        total_visits = int(summary_row["total_visits"] or 0) if summary_row else 0
+        unique_visitors = int(summary_row["unique_visitors"] or 0) if summary_row else 0
+        total_searches = int(summary_row["total_searches"] or 0) if summary_row else 0
+        gallery_saves = int(summary_row["gallery_saves"] or 0) if summary_row else 0
+        zip_downloads = int(summary_row["zip_downloads"] or 0) if summary_row else 0
+        full_res_downloads = int(summary_row["full_res_downloads"] or 0) if summary_row else 0
+        open_originals = int(summary_row["open_originals"] or 0) if summary_row else 0
+        total_downloads = gallery_saves + zip_downloads + full_res_downloads
+
+        device_breakdown = {"mobile": 0, "tablet": 0, "desktop": 0, "unknown": 0}
+        for row in device_rows:
+            key = row["device_type"] if row["device_type"] in device_breakdown else "unknown"
+            device_breakdown[key] += int(row["cnt"])
+
+        daily_map = {
+            r["day"]: {
+                "date": r["day"],
+                "visits": int(r["visits"] or 0),
+                "unique_visitors": int(r["unique_visitors"] or 0),
+                "searches": int(r["searches"] or 0),
+                "downloads": int(r["downloads"] or 0),
+            }
+            for r in daily_rows
+        }
+        daily_series = [
+            daily_map.get(
+                d,
+                {"date": d, "visits": 0, "unique_visitors": 0, "searches": 0, "downloads": 0},
+            )
+            for d in date_keys
+        ]
+
+        top_photos = [
+            {
+                "photo_id": int(r["photo_id"]),
+                "filename": r["filename"],
+                "count": int(r["cnt"]),
+                "thumbnail_url": f"/api/events/{slug}/photos/{int(r['photo_id'])}/thumb",
+            }
+            for r in top_photo_rows
+        ]
+
+        saved_selfies_count = int(selfie_count_row["cnt"] or 0) if selfie_count_row else 0
+        recent_selfies = [
+            {
+                "id": int(r["id"]),
+                "visitor_hash": r["visitor_hash"],
+                "match_count": int(r["match_count"]),
+                "threshold": float(r["threshold"]),
+                "created_at": r["created_at"],
+                "image_url": f"/api/admin/events/{event_id}/analytics/selfies/{int(r['id'])}",
+            }
+            for r in recent_selfie_rows
+        ]
+
+        return {
+            "event_id": event_id,
+            "days": days,
+            "total_visits": total_visits,
+            "unique_visitors": unique_visitors,
+            "total_searches": total_searches,
+            "total_downloads": total_downloads,
+            "gallery_saves": gallery_saves,
+            "zip_downloads": zip_downloads,
+            "full_res_downloads": full_res_downloads,
+            "open_originals": open_originals,
+            "device_breakdown": device_breakdown,
+            "daily_series": daily_series,
+            "top_photos": top_photos,
+            "saved_selfies_count": saved_selfies_count,
+            "recent_selfies": recent_selfies,
+        }
 
     def list_event_photos(
         self, event_id: int, limit: int = 100, offset: int = 0

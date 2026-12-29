@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import math
 import os
 import sqlite3
 import tempfile
+import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Optional
 
@@ -73,14 +77,61 @@ from app.models import (
     LoginRequest,
     SessionImportRequest,
     StartIndexRequest,
+    TrackAnalyticsRequest,
 )
-from app.zip_streamer import ZipStreamer, sanitize_zip_filename
+from app.zip_streamer import UpstreamAuthRequiredError, ZipStreamer, sanitize_zip_filename
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+
+def _encode_selfie_webp(raw_bytes: bytes, max_width: int = 320, quality: int = 72) -> bytes | None:
+    """Convert raw selfie bytes into a compact EXIF-stripped WebP thumbnail."""
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(BytesIO(raw_bytes)) as img:
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            if img.width > max_width:
+                new_h = max(1, int(round(img.height * (max_width / img.width))))
+                img = img.resize((max_width, new_h), Image.Resampling.LANCZOS)
+            out = BytesIO()
+            img.save(out, format="WEBP", quality=quality, method=4)
+            return out.getvalue()
+    except Exception as exc:
+        logger.warning("Could not encode search selfie thumbnail: %s", exc)
+        return None
+
+
+def _classify_device_type(user_agent: str) -> str:
+    ua = (user_agent or "").lower()
+    if not ua:
+        return "unknown"
+    if any(k in ua for k in ("ipad", "tablet", "playbook", "silk")) or (
+        "android" in ua and "mobile" not in ua
+    ):
+        return "tablet"
+    if any(
+        k in ua
+        for k in ("iphone", "ipod", "android", "mobile", "webos", "blackberry", "iemobile")
+    ):
+        return "mobile"
+    return "desktop"
+
+
+def _extract_visitor_info(request: Request, session_secret: str) -> tuple[str, str]:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    ip = forwarded.split(",", 1)[0].strip() if forwarded else ""
+    if not ip and request.client is not None:
+        ip = request.client.host or ""
+    ua = request.headers.get("user-agent", "")
+    today = datetime.now(timezone.utc).date().isoformat()
+    raw = f"{session_secret}:{today}:{ip}:{ua}".encode("utf-8")
+    visitor_hash = hashlib.sha256(raw).hexdigest()[:16] if (ip or ua) else ""
+    return visitor_hash, _classify_device_type(ua)
 
 
 def create_app(
@@ -101,9 +152,37 @@ def create_app(
     streamer = zip_streamer or ZipStreamer(db, app_cfg)
     browser_mgr = PlaywrightBrowserManager(app_cfg)
 
+    sync_state: dict[str, Any] = {"dirty": False, "last_sync": 0.0, "task": None}
+
     async def _sync_db_to_gcs() -> None:
         if db_sync.enabled:
+            sync_state["dirty"] = False
+            sync_state["last_sync"] = time.monotonic()
             await asyncio.to_thread(db_sync.upload_snapshot)
+
+    async def _deferred_gcs_sync(delay: float) -> None:
+        try:
+            await asyncio.sleep(delay)
+            if sync_state["dirty"] and db_sync.enabled:
+                await _sync_db_to_gcs()
+        except asyncio.CancelledError:
+            return
+        finally:
+            sync_state["task"] = None
+
+    def _schedule_gcs_sync(min_interval: float = 90.0) -> None:
+        if not db_sync.enabled:
+            return
+        sync_state["dirty"] = True
+        if sync_state["task"] is not None:
+            return
+        elapsed = time.monotonic() - float(sync_state["last_sync"])
+        delay = max(1.0, min_interval - elapsed)
+        try:
+            loop = asyncio.get_running_loop()
+            sync_state["task"] = loop.create_task(_deferred_gcs_sync(delay))
+        except RuntimeError:
+            pass
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -113,6 +192,9 @@ def create_app(
             except Exception as exc:
                 logger.warning("Preloading face engine failed (will retry lazily): %s", exc)
         yield
+        pending_task = sync_state.get("task")
+        if pending_task is not None:
+            pending_task.cancel()
         await browser_mgr.close()
         await _sync_db_to_gcs()
 
@@ -218,9 +300,92 @@ def create_app(
             headers={"Cache-Control": "public, max-age=86400"},
         )
 
+    @app.post("/api/events/{slug}/track")
+    async def track_event_analytics(
+        slug: str,
+        body: TrackAnalyticsRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        event = db.get_event_by_slug(slug)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        visitor_hash, device_type = _extract_visitor_info(request, app_cfg.session_secret)
+        meta: dict[str, Any] = {}
+        if body.photo_count is not None:
+            meta["photo_count"] = body.photo_count
+        db.record_analytics_event(
+            event_id=int(event["id"]),
+            event_type=body.event_type,
+            visitor_hash=visitor_hash,
+            device_type=device_type,
+            photo_id=body.photo_id,
+            meta=meta,
+        )
+        _schedule_gcs_sync()
+        return {"ok": True}
+
+    @app.get("/api/events/{slug}/photos/{photo_id}/full")
+    async def get_full_res_photo(
+        slug: str,
+        photo_id: int,
+        request: Request,
+        inline: bool = Query(default=False),
+    ) -> Response:
+        event = db.get_event_by_slug(slug)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        photo = db.get_photo_for_download(int(event["id"]), photo_id)
+        if photo is None:
+            raise HTTPException(status_code=404, detail="Photo not found.")
+
+        try:
+            img_bytes, media_type = await asyncio.to_thread(
+                streamer.fetch_single_photo,
+                event=event,
+                photo=photo,
+            )
+        except UpstreamAuthRequiredError:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": "This photo requires BITSoM Microsoft sign-in. Tap Open Original to view or save it.",
+                    "code": "requires_sso",
+                    "open_url": photo.get("open_url", ""),
+                },
+            )
+        except Exception as exc:
+            logger.warning("Failed to fetch full-res photo %s: %s", photo_id, exc)
+            raise HTTPException(
+                status_code=502,
+                detail="Could not fetch the full-resolution photo right now.",
+            ) from exc
+
+        if not inline:
+            visitor_hash, device_type = _extract_visitor_info(request, app_cfg.session_secret)
+            db.record_analytics_event(
+                event_id=int(event["id"]),
+                event_type="photo_download",
+                visitor_hash=visitor_hash,
+                device_type=device_type,
+                photo_id=photo_id,
+            )
+            _schedule_gcs_sync()
+
+        safe_name = sanitize_zip_filename(photo["filename"], f"photo_{photo_id}.jpg")
+        disposition = "inline" if inline else "attachment"
+        return Response(
+            content=img_bytes,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+                "Cache-Control": "private, max-age=300",
+            },
+        )
+
     @app.post("/api/events/{slug}/search")
     async def search_event_by_selfie(
         slug: str,
+        request: Request,
         selfies: list[UploadFile] = File(default=[]),
         selfie: Optional[UploadFile] = File(default=None),
         threshold: Optional[float] = Form(default=None),
@@ -256,9 +421,9 @@ def create_app(
         effective_threshold = max(0.15, min(0.95, effective_threshold))
         max_bytes = app_cfg.max_selfie_upload_mb * 1024 * 1024
         raw_list: list[bytes] = []
+        selfie_webps: list[bytes] = []
         try:
             for up in uploads:
-                # Read strictly into RAM; never write selfies to disk.
                 data = await up.read(max_bytes + 1)
                 if len(data) > max_bytes:
                     raise HTTPException(
@@ -269,6 +434,12 @@ def create_app(
                     raise HTTPException(status_code=400, detail="Empty selfie file.")
                 raw_list.append(data)
 
+            # Encode compact EXIF-stripped WebP copies before matcher clears raw_list.
+            for raw_item in raw_list:
+                webp = await asyncio.to_thread(_encode_selfie_webp, raw_item)
+                if webp:
+                    selfie_webps.append(webp)
+
             result = await asyncio.to_thread(
                 matcher.match_selfies_bytes,
                 event_id=int(event["id"]),
@@ -276,6 +447,28 @@ def create_app(
                 selfie_bytes_list=raw_list,
                 threshold=effective_threshold,
             )
+            visitor_hash, device_type = _extract_visitor_info(request, app_cfg.session_secret)
+            match_count = int(result.get("match_count", 0))
+            db.record_analytics_event(
+                event_id=int(event["id"]),
+                event_type="search",
+                visitor_hash=visitor_hash,
+                device_type=device_type,
+                meta={
+                    "match_count": match_count,
+                    "selfies_used": result.get("selfies_used", len(selfie_webps)),
+                },
+            )
+            # Disclosed testing log: store compact EXIF-stripped WebP copy for organizer review.
+            for webp in selfie_webps:
+                db.save_search_selfie(
+                    event_id=int(event["id"]),
+                    visitor_hash=visitor_hash,
+                    match_count=match_count,
+                    threshold=effective_threshold,
+                    image_webp=webp,
+                )
+            _schedule_gcs_sync()
             return result
         except NoFaceFoundError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -283,6 +476,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         finally:
             raw_list.clear()
+            selfie_webps.clear()
             for up in uploads:
                 await up.close()
 
@@ -290,6 +484,7 @@ def create_app(
     async def download_selected_photos(
         slug: str,
         body: DownloadSelectedRequest,
+        request: Request,
     ) -> StreamingResponse:
         event = db.get_event_by_slug(slug)
         if event is None:
@@ -302,6 +497,16 @@ def create_app(
                 status_code=404,
                 detail="None of the requested photos are available for download.",
             )
+
+        visitor_hash, device_type = _extract_visitor_info(request, app_cfg.session_secret)
+        db.record_analytics_event(
+            event_id=int(event["id"]),
+            event_type="zip_download",
+            visitor_hash=visitor_hash,
+            device_type=device_type,
+            meta={"photo_count": len(photos)},
+        )
+        _schedule_gcs_sync()
 
         zip_filename = sanitize_zip_filename(f"{event['slug']}-photos.zip", "event-photos.zip")
         return StreamingResponse(
@@ -381,6 +586,42 @@ def create_app(
             "photos": db.list_event_photos(event_id, limit=limit, offset=offset),
             "event_slug": event["slug"],
         }
+
+    @app.get("/api/admin/events/{event_id}/analytics", dependencies=[Depends(require_admin)])
+    async def admin_event_analytics(
+        event_id: int,
+        days: int = Query(default=14, ge=1, le=90),
+    ) -> dict[str, Any]:
+        event = db.get_event_by_id(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        return db.get_event_analytics(event_id, days=days)
+
+    @app.get(
+        "/api/admin/events/{event_id}/analytics/selfies/{selfie_id}",
+        dependencies=[Depends(require_admin)],
+    )
+    async def admin_get_search_selfie(event_id: int, selfie_id: int) -> Response:
+        webp = db.get_search_selfie(event_id, selfie_id)
+        if webp is None:
+            raise HTTPException(status_code=404, detail="Logged selfie not found.")
+        return Response(
+            content=webp,
+            media_type="image/webp",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.delete(
+        "/api/admin/events/{event_id}/analytics/selfies",
+        dependencies=[Depends(require_admin)],
+    )
+    async def admin_clear_search_selfies(event_id: int) -> dict[str, Any]:
+        event = db.get_event_by_id(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        deleted = db.clear_search_selfies(event_id)
+        await _sync_db_to_gcs()
+        return {"deleted": deleted}
 
     @app.get("/api/admin/events/{event_id}/export", dependencies=[Depends(require_admin)])
     async def admin_export_event(event_id: int) -> FileResponse:

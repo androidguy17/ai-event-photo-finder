@@ -22,15 +22,15 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({
   onSubmit,
   onBackHome,
 }) => (
-  <div className="min-h-dvh flex flex-col items-center justify-center px-5 py-10">
-    <div className="w-full max-w-sm rounded-2xl border border-stoneborder bg-surface p-6 sm:p-7 shadow-card space-y-6">
+  <div className="min-h-dvh flex flex-col items-center justify-center bg-paper px-5 py-10">
+    <div className="brutal-card-lg w-full max-w-sm p-6 sm:p-7 space-y-6">
       <div className="flex items-center gap-3">
-        <BrandMark className="h-9 w-9" />
+        <BrandMark className="h-10 w-10 rounded-xl shadow-brutal-sm" />
         <div>
-          <h1 className="font-serif text-2xl font-medium leading-tight text-ink">
-            Organizer Console
+          <h1 className="font-display text-2xl font-bold leading-tight text-ink">
+            BITSnap Admin
           </h1>
-          <p className="text-xs text-muted">Manage events, sources, and photo scans</p>
+          <p className="text-xs font-medium text-muted">BITSoM events, analytics &amp; scans</p>
         </div>
       </div>
 

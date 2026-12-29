@@ -6,8 +6,29 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Plus Jakarta Sans"', "system-ui", "-apple-system", "sans-serif"],
-        serif: ['"Fraunces"', "Georgia", "serif"],
+        sans: [
+          '"Plus Jakarta Sans"',
+          "-apple-system",
+          "BlinkMacSystemFont",
+          '"SF Pro Text"',
+          '"Segoe UI"',
+          "system-ui",
+          "sans-serif",
+        ],
+        display: [
+          '"Space Grotesk"',
+          '"Plus Jakarta Sans"',
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "sans-serif",
+        ],
+        serif: [
+          '"Space Grotesk"',
+          '"Plus Jakarta Sans"',
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "sans-serif",
+        ],
       },
       colors: {
         border: "hsl(var(--border))",
@@ -41,44 +62,67 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
-        // Warm editorial brand tokens
+        // Soft Neo-Brutalism / Pastel Tactile Bento tokens (BITSoM Room Clean inspired)
         paper: "hsl(var(--background))",
+        cream: "#FAF8F3",
         surface: "hsl(var(--card))",
-        stoneborder: "hsl(var(--border))",
+        stoneborder: "#18181B",
         ink: "hsl(var(--foreground))",
         muted: {
           DEFAULT: "hsl(var(--muted-foreground))",
           surface: "hsl(var(--muted))",
           foreground: "hsl(var(--muted-foreground))",
         },
+        butter: {
+          DEFAULT: "#FCE38A",
+          hover: "#FAD65A",
+        },
+        lavender: {
+          DEFAULT: "#E5DEFF",
+          strong: "#C4B5FD",
+        },
+        mint: {
+          DEFAULT: "#C7F9DF",
+          strong: "#34D399",
+          ink: "#047857",
+        },
+        peach: {
+          DEFAULT: "#FFD8B1",
+          strong: "#F57E10",
+        },
         accent: {
-          DEFAULT: "hsl(var(--primary))",
-          hover: "hsl(var(--primary-hover))",
-          soft: "hsl(var(--accent-soft))",
-          foreground: "hsl(var(--primary-foreground))",
+          DEFAULT: "#6D28D9",
+          hover: "#5B21B6",
+          soft: "#E5DEFF",
+          foreground: "#18181B",
         },
         warm: {
           DEFAULT: "#92400E",
-          soft: "#FEF7E8",
-          border: "#F0D5A3",
+          soft: "#FEF3C7",
+          border: "#18181B",
         },
         danger: {
           DEFAULT: "#B91C1C",
-          soft: "#FEF2F2",
-          border: "#F5C2C2",
+          soft: "#FEE2E2",
+          border: "#18181B",
         },
       },
       borderRadius: {
         lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 6px)",
+        md: "calc(var(--radius) - 4px)",
+        sm: "calc(var(--radius) - 8px)",
       },
       boxShadow: {
-        card: "0 1px 2px rgba(24, 24, 27, 0.04), 0 10px 30px -16px rgba(24, 24, 27, 0.09)",
-        "card-hover":
-          "0 2px 6px rgba(24, 24, 27, 0.05), 0 18px 36px -18px rgba(15, 118, 110, 0.16)",
-        modal: "0 24px 60px -12px rgba(24, 24, 27, 0.24)",
-        sheet: "0 -12px 40px -12px rgba(24, 24, 27, 0.18)",
+        "brutal-xs": "1.5px 1.5px 0 #18181B",
+        "brutal-sm": "2px 2px 0 #18181B",
+        brutal: "3px 3px 0 #18181B",
+        "brutal-lg": "4px 4px 0 #18181B",
+        "brutal-modal": "5px 5px 0 #18181B",
+        "brutal-press": "1px 1px 0 #18181B",
+        card: "3px 3px 0 #18181B",
+        "card-hover": "4px 4px 0 #18181B",
+        modal: "5px 5px 0 #18181B",
+        sheet: "0 -4px 0 #18181B",
       },
       keyframes: {
         "accordion-down": {
@@ -97,12 +141,17 @@ export default {
           from: { height: "var(--radix-collapsible-content-height)", opacity: "1" },
           to: { height: "0", opacity: "0" },
         },
+        stripeMove: {
+          "0%": { backgroundPosition: "0 0" },
+          "100%": { backgroundPosition: "32px 0" },
+        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
         "collapsible-down": "collapsible-down 0.22s ease-out",
         "collapsible-up": "collapsible-up 0.18s ease-out",
+        stripes: "stripeMove 0.8s linear infinite",
       },
     },
   },

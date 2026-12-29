@@ -449,18 +449,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
   return (
     <div className="min-h-dvh flex flex-col">
       {/* Sticky Header */}
-      <header className="sticky top-0 z-30 border-b border-stoneborder bg-surface/90 backdrop-blur-md pt-safe">
+      <header className="sticky top-0 z-30 border-b-[1.5px] border-ink bg-paper/95 backdrop-blur-sm pt-safe">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 sm:px-6 pb-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => onNavigate("/")}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg text-sm font-bold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-[44px] items-center gap-2.5 rounded-xl text-sm font-bold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
             >
-              <BrandMark className="h-8 w-8" />
-              <span>FrameFind</span>
+              <BrandMark className="h-9 w-9 rounded-xl shadow-brutal-xs" />
+              <span className="font-display text-base font-bold">BITSnap</span>
             </button>
-            <Badge variant="outline" className="hidden md:inline-flex">
+            <Badge variant="soft" className="hidden md:inline-flex">
               {me.face_engine.model} · {me.face_engine.device.toUpperCase()}
               {me.search_only_mode ? " · Search-only" : ""}
             </Badge>

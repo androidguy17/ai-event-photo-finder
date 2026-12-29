@@ -1,4 +1,4 @@
-"""On-demand streamed ZIP generator fetching only matched full-resolution images."""
+"""On-demand streamed ZIP generator and single full-resolution photo fetcher."""
 
 from __future__ import annotations
 
@@ -16,6 +16,48 @@ from app.config import Settings, settings
 from app.database import Database
 
 logger = logging.getLogger(__name__)
+
+
+class UpstreamAuthRequiredError(RuntimeError):
+    """Raised when an upstream photo URL returns 401/403 or HTML/login content."""
+
+
+def detect_image_media_type(data: bytes, content_type: str = "") -> str | None:
+    """Detect image MIME type from magic bytes and explicitly reject HTML login pages."""
+    if not data:
+        return None
+    head = data[:32]
+    head_stripped = data[:256].lstrip().lower()
+    ct = (content_type or "").split(";", 1)[0].strip().lower()
+
+    if ct in {"text/html", "application/xhtml+xml"}:
+        return None
+    if head_stripped.startswith((b"<!doctype", b"<html", b"<?xml", b"<script", b"<head", b"<body")):
+        return None
+
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if head.startswith(b"BM"):
+        return "image/bmp"
+    if head.startswith((b"II*\x00", b"MM\x00*")):
+        return "image/tiff"
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        brand = head[8:12].lower()
+        if brand in {b"avif", b"avis"}:
+            return "image/avif"
+        if brand in {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1"}:
+            return "image/heic"
+
+    # Reject unknown payloads with non-image content types (e.g. JSON error pages).
+    if ct.startswith("image/"):
+        return ct
+    return None
 
 
 def sanitize_zip_filename(name: str, fallback: str = "photo.jpg") -> str:
@@ -81,6 +123,10 @@ def default_fetch_bytes(
                     follow_redirects=True, timeout=timeout, cookies=cookies
                 ) as client:
                     resp = client.get(zip_url)
+                    if resp.status_code in (401, 403):
+                        raise UpstreamAuthRequiredError(
+                            "Authentication required to download archive."
+                        )
                     resp.raise_for_status()
                     raw_zip = resp.content
                 if remote_zip_cache is not None:
@@ -93,14 +139,24 @@ def default_fetch_bytes(
         raise ValueError(f"Photo '{photo.get('filename')}' has no download URL.")
 
     with httpx.Client(follow_redirects=True, timeout=timeout, cookies=cookies) as client:
-        headers = {"User-Agent": "Mozilla/5.0 (compatible; AIEventPhotoFinder/1.0)"}
+        headers = {"User-Agent": "Mozilla/5.0 (compatible; BITSnap/1.0)"}
         resp = client.get(source_url, headers=headers)
+        if resp.status_code in (401, 403):
+            raise UpstreamAuthRequiredError(
+                "Authentication required to download original photo."
+            )
         resp.raise_for_status()
-        return resp.content
+        payload = resp.content
+        content_type = resp.headers.get("content-type", "")
+        if detect_image_media_type(payload, content_type) is None:
+            raise UpstreamAuthRequiredError(
+                "Upstream returned a login page instead of an image."
+            )
+        return payload
 
 
 class ZipStreamer:
-    """Streams a ZIP archive of only requested photos directly to the HTTP client."""
+    """Streams a ZIP archive or fetches individual full-res photos directly."""
 
     def __init__(
         self,
@@ -112,18 +168,42 @@ class ZipStreamer:
         self.cfg = cfg
         self._fetcher = fetcher or default_fetch_bytes
 
+    def _event_cookies(self, event: dict[str, Any]) -> httpx.Cookies:
+        source_config = event.get("source_config") or {}
+        session_id = source_config.get("session_id")
+        storage_state = (
+            self.db.get_browser_storage_state(int(session_id)) if session_id else None
+        )
+        return _build_cookie_jar_from_storage_state(storage_state)
+
+    def fetch_single_photo(
+        self,
+        *,
+        event: dict[str, Any],
+        photo: dict[str, Any],
+    ) -> tuple[bytes, str]:
+        """Fetch one validated full-resolution image and return (bytes, media_type)."""
+        cookies = self._event_cookies(event)
+        data = self._fetcher(
+            photo,
+            cookies=cookies,
+            timeout=self.cfg.http_timeout_seconds,
+            remote_zip_cache={},
+        )
+        media_type = detect_image_media_type(data)
+        if media_type is None:
+            raise UpstreamAuthRequiredError(
+                "Upstream returned a login page instead of an image."
+            )
+        return data, media_type
+
     def stream_photos_zip(
         self,
         *,
         event: dict[str, Any],
         photos: list[dict[str, Any]],
     ) -> Iterator[bytes]:
-        source_config = event.get("source_config") or {}
-        session_id = source_config.get("session_id")
-        storage_state = (
-            self.db.get_browser_storage_state(int(session_id)) if session_id else None
-        )
-        cookies = _build_cookie_jar_from_storage_state(storage_state)
+        cookies = self._event_cookies(event)
         remote_zip_cache: dict[str, bytes] = {}
         seen_names: dict[str, int] = {}
         skipped: list[str] = []
@@ -143,6 +223,10 @@ class ZipStreamer:
                         timeout=self.cfg.http_timeout_seconds,
                         remote_zip_cache=remote_zip_cache,
                     )
+                    if detect_image_media_type(data) is None:
+                        raise UpstreamAuthRequiredError(
+                            "Upstream returned a login page instead of an image."
+                        )
                 except Exception as exc:
                     logger.warning(
                         "Skipping photo %s (%s) during ZIP stream: %s",
@@ -158,7 +242,6 @@ class ZipStreamer:
                     for offset in range(0, len(payload), chunk_size):
                         yield payload[offset : offset + chunk_size]
 
-                # Stream one fetched photo at a time over the socket, then release its buffer.
                 zs.add(_chunk_stream(data), arcname=safe_name)
                 yield from zs.file()
                 del data

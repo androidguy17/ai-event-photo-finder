@@ -205,6 +205,240 @@ export async function searchBySelfie(
   return searchBySelfies(slug, [file], threshold);
 }
 
+export interface EventAnalytics {
+  event_id: number;
+  days: number;
+  total_visits: number;
+  unique_visitors: number;
+  total_searches: number;
+  total_downloads: number;
+  gallery_saves: number;
+  zip_downloads: number;
+  full_res_downloads: number;
+  open_originals: number;
+  device_breakdown: {
+    mobile: number;
+    tablet: number;
+    desktop: number;
+    unknown: number;
+  };
+  daily_series: Array<{
+    date: string;
+    visits: number;
+    unique_visitors: number;
+    searches: number;
+    downloads: number;
+  }>;
+  top_photos: Array<{
+    photo_id: number;
+    filename: string;
+    count: number;
+    thumbnail_url: string;
+  }>;
+  saved_selfies_count: number;
+  recent_selfies: Array<{
+    id: number;
+    visitor_hash: string;
+    match_count: number;
+    threshold: number;
+    created_at: string;
+    image_url: string;
+  }>;
+}
+
+export class SsoRequiredError extends Error {
+  openUrl: string;
+  constructor(message: string, openUrl: string) {
+    super(message);
+    this.name = "SsoRequiredError";
+    this.openUrl = openUrl;
+  }
+}
+
+export interface SaveToGalleryResult {
+  savedCount: number;
+  ssoFallbackPhotos: PhotoMatch[];
+  failedCount: number;
+  method: "share" | "direct";
+  cancelled?: boolean;
+}
+
+export function trackEventAction(
+  slug: string,
+  payload: {
+    event_type: "page_view" | "open_original" | "gallery_save" | "photo_download";
+    photo_id?: number;
+    photo_count?: number;
+  }
+): void {
+  try {
+    void fetch(`/api/events/${encodeURIComponent(slug)}/track`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // Analytics must never interrupt UX
+  }
+}
+
+export function getFullResPhotoUrl(slug: string, photoId: number, inline = false): string {
+  const base = `/api/events/${encodeURIComponent(slug)}/photos/${photoId}/full`;
+  return inline ? `${base}?inline=true` : base;
+}
+
+export async function fetchFullResPhoto(
+  slug: string,
+  photo: PhotoMatch
+): Promise<{ blob: Blob; filename: string; mimeType: string }> {
+  const resp = await fetch(getFullResPhotoUrl(slug, photo.photo_id, false));
+  if (resp.status === 403) {
+    let detail = "This photo requires BITSoM Microsoft sign-in.";
+    let openUrl = photo.open_url || "";
+    try {
+      const data = await resp.json();
+      if (data?.detail) detail = data.detail;
+      if (data?.open_url) openUrl = data.open_url;
+      if (data?.code === "requires_sso") {
+        throw new SsoRequiredError(detail, openUrl);
+      }
+    } catch (err) {
+      if (err instanceof SsoRequiredError) throw err;
+    }
+    throw new SsoRequiredError(detail, openUrl);
+  }
+  if (!resp.ok) {
+    let msg = `Could not download ${photo.filename} (${resp.status})`;
+    try {
+      const data = await resp.json();
+      if (data?.detail) msg = data.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  const blob = await resp.blob();
+  const mimeType = blob.type || resp.headers.get("content-type") || "image/jpeg";
+  const filename = photo.filename || `photo-${photo.photo_id}.jpg`;
+  return { blob, filename, mimeType };
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export async function downloadSingleFullRes(slug: string, photo: PhotoMatch): Promise<void> {
+  const { blob, filename } = await fetchFullResPhoto(slug, photo);
+  triggerBlobDownload(blob, filename);
+}
+
+export async function savePhotosToGallery(
+  slug: string,
+  photos: PhotoMatch[],
+  onProgress?: (done: number, total: number) => void
+): Promise<SaveToGalleryResult> {
+  const files: File[] = [];
+  const ssoFallbackPhotos: PhotoMatch[] = [];
+  let failedCount = 0;
+
+  for (let i = 0; i < photos.length; i++) {
+    const photo = photos[i];
+    try {
+      const { blob, filename, mimeType } = await fetchFullResPhoto(slug, photo);
+      files.push(new File([blob], filename, { type: mimeType }));
+    } catch (err) {
+      if (err instanceof SsoRequiredError) {
+        ssoFallbackPhotos.push(photo);
+      } else {
+        failedCount += 1;
+      }
+    } finally {
+      onProgress?.(i + 1, photos.length);
+    }
+  }
+
+  if (files.length === 0) {
+    return {
+      savedCount: 0,
+      ssoFallbackPhotos,
+      failedCount,
+      method: "direct",
+    };
+  }
+
+  // Prefer native OS Share Sheet on phones (iOS Safari / Android Chrome) to save directly to Photos
+  const canUseFileShare =
+    typeof navigator !== "undefined" &&
+    typeof navigator.canShare === "function" &&
+    typeof navigator.share === "function" &&
+    navigator.canShare({ files: files.slice(0, 1) });
+
+  if (canUseFileShare) {
+    const BATCH_SIZE = 10;
+    let savedCount = 0;
+    for (let i = 0; i < files.length; i += BATCH_SIZE) {
+      const batch = files.slice(i, i + BATCH_SIZE);
+      if (!navigator.canShare({ files: batch })) {
+        for (const f of batch) {
+          triggerBlobDownload(f, f.name);
+          savedCount += 1;
+          await new Promise((r) => setTimeout(r, 180));
+        }
+        continue;
+      }
+      try {
+        await navigator.share({
+          files: batch,
+          title: `BITSnap Photos (${batch.length})`,
+        });
+        savedCount += batch.length;
+      } catch (err: any) {
+        if (err?.name === "AbortError") {
+          return {
+            savedCount,
+            ssoFallbackPhotos,
+            failedCount,
+            method: "share",
+            cancelled: true,
+          };
+        }
+        for (const f of batch) {
+          triggerBlobDownload(f, f.name);
+          savedCount += 1;
+          await new Promise((r) => setTimeout(r, 180));
+        }
+      }
+    }
+    if (savedCount > 0) {
+      trackEventAction(slug, { event_type: "gallery_save", photo_count: savedCount });
+    }
+    return { savedCount, ssoFallbackPhotos, failedCount, method: "share" };
+  }
+
+  // Desktop / fallback: save each photo individually (no ZIP)
+  for (let i = 0; i < files.length; i++) {
+    triggerBlobDownload(files[i], files[i].name);
+    if (i < files.length - 1) {
+      await new Promise((r) => setTimeout(r, 180));
+    }
+  }
+  trackEventAction(slug, { event_type: "gallery_save", photo_count: files.length });
+  return {
+    savedCount: files.length,
+    ssoFallbackPhotos,
+    failedCount,
+    method: "direct",
+  };
+}
+
 export async function downloadSelectedZip(slug: string, photoIds: number[]): Promise<string> {
   const resp = await fetch(`/api/events/${encodeURIComponent(slug)}/download`, {
     method: "POST",
@@ -322,6 +556,26 @@ export async function adminClearEventIndex(eventId: number): Promise<void> {
   await handleJson(
     await fetch(`/api/admin/events/${eventId}/clear-index`, {
       method: "POST",
+      credentials: "include",
+    })
+  );
+}
+
+export async function adminGetEventAnalytics(
+  eventId: number,
+  days = 14
+): Promise<EventAnalytics> {
+  return handleJson<EventAnalytics>(
+    await fetch(`/api/admin/events/${eventId}/analytics?days=${days}`, {
+      credentials: "include",
+    })
+  );
+}
+
+export async function adminClearSearchSelfies(eventId: number): Promise<{ deleted: number }> {
+  return handleJson<{ deleted: number }>(
+    await fetch(`/api/admin/events/${eventId}/analytics/selfies`, {
+      method: "DELETE",
       credentials: "include",
     })
   );

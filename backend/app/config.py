@@ -42,7 +42,7 @@ def _parse_bool(value: str | None, default: bool = False) -> bool:
 
 @dataclass
 class Settings:
-    app_name: str = "AI Event Photo Finder"
+    app_name: str = "BITSnap"
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", "/app/data")))
     db_path: Path = field(init=False)
     frontend_dist: Path = field(

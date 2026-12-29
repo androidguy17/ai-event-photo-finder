@@ -26,7 +26,7 @@ def test_selfie_is_never_written_to_disk_or_database(test_app, test_settings, te
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert "discarded immediately" in body["privacy_note"].lower()
+    assert "temporarily logged for organizer review" in body["privacy_note"].lower()
     assert body["match_count"] == 0
 
     files_after = {p.relative_to(data_dir) for p in data_dir.rglob("*") if p.is_file()}

@@ -294,6 +294,29 @@ export interface SaveToGalleryResult {
   failedCount: number;
   method: "share" | "direct";
   cancelled?: boolean;
+  readyBatches?: File[][];
+  fallbackToZip?: boolean;
+}
+
+export const GALLERY_SHARE_BATCH_SIZE = 10;
+
+export function canShareImageFiles(files?: File[]): boolean {
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.canShare !== "function" ||
+    typeof navigator.share !== "function"
+  ) {
+    return false;
+  }
+  try {
+    const sample =
+      files && files.length > 0
+        ? files
+        : [new File([new Uint8Array(1)], "photo.jpg", { type: "image/jpeg" })];
+    return navigator.canShare({ files: sample });
+  } catch {
+    return false;
+  }
 }
 
 export function trackHomeVisit(): void {
@@ -390,11 +413,17 @@ export interface BulkDownloadProgress {
   bytesLoaded: number;
 }
 
-export async function savePhotosToGallery(
+export interface PreparedGalleryFiles {
+  files: File[];
+  ssoFallbackPhotos: PhotoMatch[];
+  failedCount: number;
+}
+
+export async function prepareGalleryFiles(
   slug: string,
   photos: PhotoMatch[],
   onProgress?: (progress: BulkDownloadProgress) => void
-): Promise<SaveToGalleryResult> {
+): Promise<PreparedGalleryFiles> {
   const filesByIdx: Array<File | null> = new Array(photos.length).fill(null);
   const ssoFallbackPhotos: PhotoMatch[] = [];
   let failedCount = 0;
@@ -428,6 +457,44 @@ export async function savePhotosToGallery(
 
   await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
   const files = filesByIdx.filter((f): f is File => f !== null);
+  return { files, ssoFallbackPhotos, failedCount };
+}
+
+export async function shareGalleryFilesBatch(
+  slug: string,
+  files: File[]
+): Promise<"shared" | "cancelled" | "not_allowed" | "unsupported"> {
+  if (!canShareImageFiles(files)) {
+    return "unsupported";
+  }
+  try {
+    await navigator.share({
+      files,
+      title: `youFinder Photos (${files.length})`,
+    });
+    if (files.length > 0) {
+      trackEventAction(slug, { event_type: "gallery_save", photo_count: files.length });
+    }
+    return "shared";
+  } catch (err: any) {
+    if (err?.name === "AbortError") return "cancelled";
+    if (err?.name === "NotAllowedError") return "not_allowed";
+    return "unsupported";
+  }
+}
+
+export async function savePhotosToGallery(
+  slug: string,
+  photos: PhotoMatch[],
+  onProgress?: (progress: BulkDownloadProgress) => void
+): Promise<SaveToGalleryResult> {
+  const startedAt = performance.now();
+  const { files, ssoFallbackPhotos, failedCount } = await prepareGalleryFiles(
+    slug,
+    photos,
+    onProgress
+  );
+  const elapsedMs = performance.now() - startedAt;
 
   if (files.length === 0) {
     return {
@@ -439,67 +506,77 @@ export async function savePhotosToGallery(
   }
 
   // Prefer native OS Share Sheet on phones (iOS Safari / Android Chrome) to save directly to Photos
-  const canUseFileShare =
-    typeof navigator !== "undefined" &&
-    typeof navigator.canShare === "function" &&
-    typeof navigator.share === "function" &&
-    navigator.canShare({ files: files.slice(0, 1) });
+  if (canShareImageFiles(files.slice(0, 1))) {
+    const batches: File[][] = [];
+    for (let i = 0; i < files.length; i += GALLERY_SHARE_BATCH_SIZE) {
+      batches.push(files.slice(i, i + GALLERY_SHARE_BATCH_SIZE));
+    }
+    if (batches.length === 1 && elapsedMs < 1000 && canShareImageFiles(batches[0])) {
+      const outcome = await shareGalleryFilesBatch(slug, batches[0]);
+      if (outcome === "shared") {
+        return {
+          savedCount: batches[0].length,
+          ssoFallbackPhotos,
+          failedCount,
+          method: "share",
+        };
+      }
+      if (outcome === "cancelled") {
+        return {
+          savedCount: 0,
+          ssoFallbackPhotos,
+          failedCount,
+          method: "share",
+          cancelled: true,
+        };
+      }
+      if (outcome === "not_allowed") {
+        return {
+          savedCount: 0,
+          ssoFallbackPhotos,
+          failedCount,
+          method: "share",
+          readyBatches: batches,
+        };
+      }
+      // Fall through to ZIP fallback if unsupported
+      return {
+        savedCount: 0,
+        ssoFallbackPhotos,
+        failedCount,
+        method: "direct",
+        fallbackToZip: true,
+      };
+    }
 
-  if (canUseFileShare) {
-    const BATCH_SIZE = 10;
-    let savedCount = 0;
-    for (let i = 0; i < files.length; i += BATCH_SIZE) {
-      const batch = files.slice(i, i + BATCH_SIZE);
-      if (!navigator.canShare({ files: batch })) {
-        for (const f of batch) {
-          triggerBlobDownload(f, f.name);
-          savedCount += 1;
-          await new Promise((r) => setTimeout(r, 180));
-        }
-        continue;
-      }
-      try {
-        await navigator.share({
-          files: batch,
-          title: `youFinder Photos (${batch.length})`,
-        });
-        savedCount += batch.length;
-      } catch (err: any) {
-        if (err?.name === "AbortError") {
-          return {
-            savedCount,
-            ssoFallbackPhotos,
-            failedCount,
-            method: "share",
-            cancelled: true,
-          };
-        }
-        for (const f of batch) {
-          triggerBlobDownload(f, f.name);
-          savedCount += 1;
-          await new Promise((r) => setTimeout(r, 180));
-        }
-      }
-    }
-    if (savedCount > 0) {
-      trackEventAction(slug, { event_type: "gallery_save", photo_count: savedCount });
-    }
-    return { savedCount, ssoFallbackPhotos, failedCount, method: "share" };
+    return {
+      savedCount: 0,
+      ssoFallbackPhotos,
+      failedCount,
+      method: "share",
+      readyBatches: batches,
+    };
   }
 
-  // Desktop / fallback: save each photo individually (no ZIP)
-  for (let i = 0; i < files.length; i++) {
-    triggerBlobDownload(files[i], files[i].name);
-    if (i < files.length - 1) {
-      await new Promise((r) => setTimeout(r, 180));
-    }
+  // Single photo on desktop/non-share browsers: 1 direct download popup (no ZIP needed)
+  if (files.length === 1) {
+    triggerBlobDownload(files[0], files[0].name);
+    trackEventAction(slug, { event_type: "gallery_save", photo_count: 1 });
+    return {
+      savedCount: 1,
+      ssoFallbackPhotos,
+      failedCount,
+      method: "direct",
+    };
   }
-  trackEventAction(slug, { event_type: "gallery_save", photo_count: files.length });
+
+  // Multiple photos without native share sheet: never spam N download popups — caller downloads ZIP once
   return {
-    savedCount: files.length,
+    savedCount: 0,
     ssoFallbackPhotos,
     failedCount,
     method: "direct",
+    fallbackToZip: true,
   };
 }
 

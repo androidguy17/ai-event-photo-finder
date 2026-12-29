@@ -185,74 +185,59 @@ export const PhotoModal: React.FC<PhotoModalProps> = ({
         ],
       }}
       render={{
-        slideHeader: ({ slide }) => {
-          const slidePhotoId = (slide as { photoId?: number }).photoId;
-          if (!slidePhotoId || !activePhoto || slidePhotoId !== activePhoto.photo_id) {
-            return null;
-          }
-          const state = hdStates[slidePhotoId] || "idle";
-          if (state !== "loading") return null;
-          return (
-            <div
-              role="status"
-              aria-live="polite"
-              className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/50 backdrop-blur-[3px] px-4"
-            >
-              <div className="flex w-full max-w-[270px] flex-col items-center gap-2.5 rounded-2xl border-[2px] border-ink bg-[#18181F]/95 px-5 py-4 text-center shadow-[4px_4px_0_#FFE047]">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full border-[1.5px] border-[#FFE047]/60 bg-[#FFE047]/15">
-                  <Loader2 className="h-5 w-5 animate-spin text-[#FFE047]" />
-                </div>
-                <div className="space-y-0.5">
-                  <p className="font-display text-sm font-extrabold tracking-tight text-white">
-                    Loading Full HD…
-                  </p>
-                  <p className="text-[11px] font-medium text-white/70">
-                    {activePhoto.width > 0 && activePhoto.height > 0
-                      ? `Fetching ${activePhoto.width}×${activePhoto.height} original`
-                      : "Fetching full-resolution original"}
-                  </p>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full border border-white/20 bg-white/10">
-                  <div className="h-full w-full brutal-stripes" />
-                </div>
-              </div>
-            </div>
-          );
-        },
         slideFooter: ({ slide }) => {
           const slidePhotoId = (slide as { photoId?: number }).photoId;
           const matched = photos.find((p) => p.photo_id === slidePhotoId);
           if (!matched) return null;
           const state = hdStates[matched.photo_id] || "idle";
+          const isLoadingActive = activePhoto?.photo_id === matched.photo_id && state === "loading";
           return (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pt-10 pb-[max(1rem,env(safe-area-inset-bottom))]">
-              <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 text-white">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate text-sm font-bold">{matched.filename}</p>
-                    {state === "loading" && (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white/90">
-                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                        Loading HD
+              <div className="mx-auto max-w-3xl space-y-2 text-white">
+                {isLoadingActive && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex flex-col gap-1.5 rounded-xl border border-white/20 bg-[#18181F]/90 px-3 py-2 backdrop-blur-sm"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                      <span className="inline-flex items-center gap-1.5 text-white">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FFE047]" />
+                        <span>Loading Full HD…</span>
                       </span>
-                    )}
-                    {state === "ready" && (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-ink bg-mint px-2 py-0.5 text-[10px] font-extrabold text-mint-ink">
-                        <Sparkles className="h-2.5 w-2.5" />
-                        FULL HD
+                      <span className="text-white/70 tabular-nums">
+                        {matched.width > 0 && matched.height > 0
+                          ? `Fetching ${matched.width}×${matched.height} original`
+                          : "Fetching original"}
                       </span>
-                    )}
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/20 bg-white/10">
+                      <div className="h-full w-full brutal-stripes" />
+                    </div>
                   </div>
-                  <p className="text-xs text-white/80">
-                    {matched.face_count > 1 ? `${matched.face_count} people · ` : ""}
-                    {matched.width > 0 && matched.height > 0
-                      ? `${matched.width}×${matched.height}`
-                      : "Event photo"}
-                  </p>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-sm font-bold">{matched.filename}</p>
+                      {state === "ready" && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-ink bg-mint px-2 py-0.5 text-[10px] font-extrabold text-mint-ink">
+                          <Sparkles className="h-2.5 w-2.5" />
+                          FULL HD
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-white/80">
+                      {matched.face_count > 1 ? `${matched.face_count} people · ` : ""}
+                      {matched.width > 0 && matched.height > 0
+                        ? `${matched.width}×${matched.height}`
+                        : "Event photo"}
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-ink bg-butter px-3 py-1 text-xs font-bold tabular-nums text-ink">
+                    {formatMatchPercent(matched.score)}% match
+                  </span>
                 </div>
-                <span className="rounded-full border border-ink bg-butter px-3 py-1 text-xs font-bold tabular-nums text-ink">
-                  {formatMatchPercent(matched.score)}% match
-                </span>
               </div>
             </div>
           );

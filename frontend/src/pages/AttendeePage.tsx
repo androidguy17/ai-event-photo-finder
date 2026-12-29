@@ -24,11 +24,14 @@ import {
 import { toast } from "sonner";
 import {
   DEFAULT_PRESETS,
+  canShareImageFiles,
   downloadSelectedZip,
   downloadSingleFullRes,
   fetchPublicEvent,
-  savePhotosToGallery,
+  GALLERY_SHARE_BATCH_SIZE,
+  prepareGalleryFiles,
   searchBySelfies,
+  shareGalleryFilesBatch,
   SsoRequiredError,
   trackEventAction,
   type BulkDownloadProgress,
@@ -66,6 +69,13 @@ function formatLoadedSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+interface ReadyGalleryBatches {
+  batches: File[][];
+  currentBatchIdx: number;
+  totalFiles: number;
+  savedSoFar: number;
+}
+
 interface AttendeePageProps {
   slug: string;
   onNavigate: (to: string) => void;
@@ -93,6 +103,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
   const [savingGallery, setSavingGallery] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<BulkProgressState | null>(null);
   const [bulkNow, setBulkNow] = useState<number>(() => Date.now());
+  const [readyGalleryBatches, setReadyGalleryBatches] = useState<ReadyGalleryBatches | null>(null);
   const [ssoFallbackUrl, setSsoFallbackUrl] = useState<string>("");
 
   useEffect(() => {
@@ -101,6 +112,16 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
     const timer = window.setInterval(() => setBulkNow(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, [bulkProgress !== null]);
+
+  useEffect(() => {
+    setReadyGalleryBatches(null);
+  }, [selectedIds]);
+
+  useEffect(() => {
+    return () => {
+      setReadyGalleryBatches(null);
+    };
+  }, []);
 
   const selfiesRef = useRef<SelfieItem[]>([]);
   const openPickerRef = useRef<(() => void) | null>(null);
@@ -249,32 +270,135 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
     if (picked.length === 0 || savingGallery || downloadingZip) return;
     const startedAt = Date.now();
     setSavingGallery(true);
+    setReadyGalleryBatches(null);
     setSsoFallbackUrl("");
     setBulkProgress({ mode: "gallery", done: 0, total: picked.length, bytesLoaded: 0, startedAt });
+    let shouldFallbackToZip = false;
     try {
-      const res = await savePhotosToGallery(slug, picked, (progress) => {
-        setBulkProgress({ mode: "gallery", ...progress, startedAt });
-      });
-      if (res.cancelled) return;
-      if (res.savedCount > 0) {
-        toast.success(
-          res.method === "share"
-            ? `Ready — tap "Save ${res.savedCount} Image${res.savedCount === 1 ? "" : "s"}" in the share sheet!`
-            : `Saved ${res.savedCount} photo${res.savedCount === 1 ? "" : "s"} directly (no ZIP).`
-        );
-      }
-      if (res.ssoFallbackPhotos.length > 0) {
-        const firstOpenUrl = res.ssoFallbackPhotos.find((p) => p.open_url)?.open_url || "";
+      const { files, ssoFallbackPhotos, failedCount } = await prepareGalleryFiles(
+        slug,
+        picked,
+        (progress) => {
+          setBulkProgress({ mode: "gallery", ...progress, startedAt });
+        }
+      );
+      const elapsedMs = Date.now() - startedAt;
+
+      if (ssoFallbackPhotos.length > 0) {
+        const firstOpenUrl = ssoFallbackPhotos.find((p) => p.open_url)?.open_url || "";
         if (firstOpenUrl) setSsoFallbackUrl(firstOpenUrl);
         toast.error(
-          `${res.ssoFallbackPhotos.length} photo${res.ssoFallbackPhotos.length === 1 ? " requires" : "s require"} BITSoM Microsoft sign-in. Tap Open in SharePoint.`
+          `${ssoFallbackPhotos.length} photo${ssoFallbackPhotos.length === 1 ? " requires" : "s require"} BITSoM Microsoft sign-in. Tap Open in SharePoint.`
         );
-      } else if (res.savedCount === 0 && res.failedCount > 0) {
-        toast.error("Could not fetch selected photos right now.");
+      }
+
+      if (files.length === 0) {
+        if (ssoFallbackPhotos.length === 0 && failedCount > 0) {
+          toast.error("Could not fetch selected photos right now.");
+        }
+        return;
+      }
+
+      if (files.length === 1 && !canShareImageFiles(files)) {
+        await handleQuickDownloadSingle(picked[0]);
+        return;
+      }
+
+      if (canShareImageFiles(files.slice(0, 1))) {
+        const batches: File[][] = [];
+        for (let i = 0; i < files.length; i += GALLERY_SHARE_BATCH_SIZE) {
+          batches.push(files.slice(i, i + GALLERY_SHARE_BATCH_SIZE));
+        }
+        if (batches.length === 1 && elapsedMs < 1000) {
+          const outcome = await shareGalleryFilesBatch(slug, batches[0]);
+          if (outcome === "shared") {
+            toast.success(
+              `Saved — tap "Save ${batches[0].length} Image${batches[0].length === 1 ? "" : "s"}" in the share sheet!`
+            );
+            return;
+          }
+          if (outcome === "cancelled") {
+            return;
+          }
+          if (outcome === "unsupported") {
+            shouldFallbackToZip = true;
+          } else {
+            // "not_allowed" — iOS gesture window expired, offer fresh-gesture 1-tap button
+            setReadyGalleryBatches({
+              batches,
+              currentBatchIdx: 0,
+              totalFiles: files.length,
+              savedSoFar: 0,
+            });
+            toast.info("Photos ready! Tap the button below to save to Photos.");
+            return;
+          }
+        } else {
+          setReadyGalleryBatches({
+            batches,
+            currentBatchIdx: 0,
+            totalFiles: files.length,
+            savedSoFar: 0,
+          });
+          toast.info(
+            batches.length > 1
+              ? `Ready in ${batches.length} quick taps — save directly to Photos below.`
+              : "Photos ready! Tap the button below to save to Photos."
+          );
+          return;
+        }
+      } else {
+        shouldFallbackToZip = true;
       }
     } finally {
       setSavingGallery(false);
       setBulkProgress(null);
+    }
+
+    if (shouldFallbackToZip) {
+      toast.info(
+        "Downloading all photos as a single ZIP (browsers block multiple simultaneous saves)."
+      );
+      await handleDownloadZip();
+    }
+  };
+
+  const handleTapReadyGalleryBatch = async () => {
+    if (!readyGalleryBatches) return;
+    const { batches, currentBatchIdx, totalFiles, savedSoFar } = readyGalleryBatches;
+    const batch = batches[currentBatchIdx];
+    if (!batch || batch.length === 0) {
+      setReadyGalleryBatches(null);
+      return;
+    }
+
+    const outcome = await shareGalleryFilesBatch(slug, batch);
+    if (outcome === "shared") {
+      const nextSaved = savedSoFar + batch.length;
+      const nextIdx = currentBatchIdx + 1;
+      if (nextIdx < batches.length) {
+        setReadyGalleryBatches({
+          batches,
+          currentBatchIdx: nextIdx,
+          totalFiles,
+          savedSoFar: nextSaved,
+        });
+        toast.success(
+          `Batch ${nextIdx} done! Tap again to save the remaining ${totalFiles - nextSaved} photo${totalFiles - nextSaved === 1 ? "" : "s"}.`
+        );
+      } else {
+        setReadyGalleryBatches(null);
+        toast.success(
+          `All ${nextSaved} photo${nextSaved === 1 ? "" : "s"} sent to your share sheet!`
+        );
+      }
+    } else if (outcome === "cancelled") {
+      setReadyGalleryBatches(null);
+    } else {
+      setReadyGalleryBatches(null);
+      toast.error(
+        "Your browser blocked the Photos share sheet. Use Download ZIP for 1-click download."
+      );
     }
   };
 
@@ -877,7 +1001,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
                   percent = bulkProgress.total > 0
                     ? Math.round((bulkProgress.done / bulkProgress.total) * 100)
                     : 0;
-                  statusLabel = `Saving ${bulkProgress.done}/${bulkProgress.total} photo${bulkProgress.total === 1 ? "" : "s"}`;
+                  statusLabel = `Preparing ${bulkProgress.done}/${bulkProgress.total} photo${bulkProgress.total === 1 ? "" : "s"}`;
                   if (bulkProgress.done > 0 && bulkProgress.done < bulkProgress.total) {
                     const secPerPhoto = elapsedSec / bulkProgress.done;
                     etaText = formatEta((bulkProgress.total - bulkProgress.done) * secPerPhoto);
@@ -948,18 +1072,60 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
                   </div>
                 );
               })()
+            ) : readyGalleryBatches ? (
+              (() => {
+                const { batches, currentBatchIdx, totalFiles, savedSoFar } = readyGalleryBatches;
+                const batch = batches[currentBatchIdx] || [];
+                const rangeStart = savedSoFar + 1;
+                const rangeEnd = savedSoFar + batch.length;
+                const label =
+                  batches.length > 1
+                    ? `Tap to Save ${batch.length} Photos (${rangeStart}–${rangeEnd} of ${totalFiles})`
+                    : `Tap to Save ${batch.length} Photo${batch.length === 1 ? "" : "s"} to Photos`;
+                return (
+                  <div className="flex w-full items-center gap-2">
+                    <Button
+                      type="button"
+                      size="lg"
+                      onClick={handleTapReadyGalleryBatch}
+                      className="flex-1 px-3 text-sm bg-mint text-mint-ink hover:bg-mint/90"
+                    >
+                      <Images className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      onClick={() => setReadyGalleryBatches(null)}
+                      className="shrink-0 px-3.5 text-sm"
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                );
+              })()
             ) : selectedIds.size > 0 ? (
               <div className="flex w-full items-center gap-2">
                 <Button
                   type="button"
                   size="lg"
-                  onClick={handleSaveToGallery}
-                  disabled={savingGallery || downloadingZip}
+                  onClick={() => {
+                    if (selectedIds.size === 1) {
+                      const only = matches.find((m) => selectedIds.has(m.photo_id));
+                      if (only) void handleQuickDownloadSingle(only);
+                    } else {
+                      void handleDownloadZip();
+                    }
+                  }}
+                  disabled={downloadingZip || savingGallery}
                   className="flex-1 px-3 text-sm"
                 >
-                  <Images className="h-4 w-4 shrink-0" />
+                  <Download className="h-4 w-4 shrink-0" />
                   <span className="truncate">
-                    Save to Gallery ({selectedIds.size})
+                    {selectedIds.size === 1
+                      ? "Download Photo (1)"
+                      : `Download ZIP (${selectedIds.size})`}
                   </span>
                 </Button>
 
@@ -967,12 +1133,12 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
                   type="button"
                   variant="soft"
                   size="lg"
-                  onClick={handleDownloadZip}
-                  disabled={downloadingZip || savingGallery}
-                  className="shrink-0 px-4 text-sm"
+                  onClick={handleSaveToGallery}
+                  disabled={savingGallery || downloadingZip}
+                  className="shrink-0 px-3.5 text-sm"
                 >
-                  <Download className="h-4 w-4" />
-                  <span>ZIP</span>
+                  <Images className="h-4 w-4 shrink-0" />
+                  <span>Save to Photos</span>
                 </Button>
               </div>
             ) : (

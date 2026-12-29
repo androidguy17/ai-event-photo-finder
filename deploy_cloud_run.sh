@@ -124,6 +124,20 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" \
   --role="roles/storage.objectAdmin" \
   --quiet >/dev/null
 
+# On brand-new GCP projects, the default compute SA used by Cloud Build no longer
+# receives build/storage/logging roles automatically; grant them idempotently.
+for role in \
+  roles/cloudbuild.builds.builder \
+  roles/artifactregistry.writer \
+  roles/logging.logWriter \
+  roles/storage.objectViewer; do
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member="serviceAccount:${RUN_SA}" \
+    --role="$role" \
+    --condition=None \
+    --quiet >/dev/null 2>&1 || true
+done
+
 # 6. Prepare source directory (works whether run from repo root or $HOME in Cloud Shell)
 echo "[4/6] Fetching latest FrameFind source code..."
 if [[ -f "./Dockerfile" && -f "./cloudbuild.yaml" && -d "./backend" ]]; then
@@ -166,11 +180,27 @@ except Exception:
 fi
 
 # 8. Build lightweight search-only image (no Playwright Chromium)
-echo "[5/6] Building search-only Docker image via Cloud Build (~4-6 min first time)..."
-gcloud builds submit "$SRC_DIR" \
+echo "[5/6] Building search-only Docker image (~4-6 min first time)..."
+if ! gcloud builds submit "$SRC_DIR" \
   --project "$PROJECT_ID" \
   --config "${SRC_DIR}/cloudbuild.yaml" \
-  --substitutions "_REGION=${REGION},_REPO=${AR_REPO},_TAG=${IMAGE_TAG},_USE_GPU=false,_INSTALL_PLAYWRIGHT=false"
+  --substitutions "_REGION=${REGION},_REPO=${AR_REPO},_TAG=${IMAGE_TAG},_USE_GPU=false,_INSTALL_PLAYWRIGHT=false"; then
+  if command -v docker >/dev/null 2>&1; then
+    echo ""
+    echo "Cloud Build failed (often a new-project IAM propagation delay)."
+    echo "Falling back to building & pushing directly with Docker in Cloud Shell..."
+    gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+    docker build \
+      --build-arg USE_GPU=false \
+      --build-arg INSTALL_PLAYWRIGHT=false \
+      -t "$IMAGE_URI" \
+      "$SRC_DIR"
+    docker push "$IMAGE_URI"
+  else
+    echo "Error: Cloud Build failed and docker is not available for fallback."
+    exit 1
+  fi
+fi
 
 # 9. Write safely escaped env-vars YAML and deploy to Cloud Run
 ENV_FILE="$(mktemp /tmp/framefind_env_XXXXXX.yaml)"

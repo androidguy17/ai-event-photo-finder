@@ -11,6 +11,8 @@ from app.config import Settings
 from app.database import Database
 from app.main import _resolve_working_open_url
 from app.session_renewer import (
+    _extract_sharepoint_site_url,
+    _normalize_sharepoint_probe_url,
     has_persistent_sso_cookies,
     merge_jar_into_storage_state,
 )
@@ -251,3 +253,19 @@ def test_admin_can_update_m365_credentials_and_admin_password(tmp_path: Path):
         client.post("/api/admin/logout")
         assert client.post("/api/admin/login", json={"password": "old-admin-password"}).status_code == 401
         assert client.post("/api/admin/login", json={"password": "new-admin-password"}).status_code == 200
+
+
+def test_sharepoint_shared_url_normalization():
+    origin = "https://bitsom-my.sharepoint.com"
+    shared_url = (
+        "https://bitsom-my.sharepoint.com/shared?"
+        "listurl=https%3A%2F%2Fbitsom%2Dmy%2Esharepoint%2Ecom%2Fpersonal%2Fphotography%5Fclub%5Fbitsom%5Fedu%5Fin%2FDocuments"
+        "&id=%2Fpersonal%2Fphotography%5Fclub%5Fbitsom%5Fedu%5Fin%2FDocuments%2FAperture%2F15%2DDec%2D2026"
+        "&shareLink=1&ga=1&share=cgpygS6E_test"
+    )
+    assert _extract_sharepoint_site_url(origin, shared_url) == (
+        "https://bitsom-my.sharepoint.com/personal/photography_club_bitsom_edu_in"
+    )
+    norm = _normalize_sharepoint_probe_url(origin, shared_url)
+    assert norm.startswith("https://bitsom-my.sharepoint.com/personal/photography_club_bitsom_edu_in/_layouts/15/onedrive.aspx?")
+    assert "share=cgpygS6E_test" in norm

@@ -232,6 +232,9 @@ export const CredentialsDialog: React.FC<CredentialsDialogProps> = ({
                             : "border-danger/30 bg-danger-soft text-danger"
                         }`}
                       >
+                        {r.session_id ? (
+                          <span className="font-bold">Session #{r.session_id}: </span>
+                        ) : null}
                         {r.detail}
                       </div>
                     ))}

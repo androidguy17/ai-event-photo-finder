@@ -27,7 +27,7 @@ import os
 import threading
 import time
 from typing import Any, Callable
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse
 
 import httpx
 
@@ -170,6 +170,50 @@ def infer_sharepoint_origin(
     return ""
 
 
+def _extract_sharepoint_site_url(origin: str, probe_url: str = "") -> str:
+    """Extract https://<host>/personal/<user> or /sites/<name> from any SharePoint URL."""
+    if not origin:
+        return ""
+    if probe_url:
+        parsed = urlparse(probe_url)
+        qs = parse_qs(parsed.query)
+        candidates = [
+            unquote(parsed.path or ""),
+            unquote((qs.get("listurl") or [""])[0]),
+            unquote((qs.get("id") or [""])[0]),
+        ]
+        for raw in candidates:
+            if not raw:
+                continue
+            path = urlparse(raw).path if raw.startswith("http") else raw
+            for marker in ("/personal/", "/sites/", "/teams/"):
+                idx = path.lower().find(marker)
+                if idx != -1:
+                    rest = path[idx:].strip("/").split("/")
+                    if len(rest) >= 2:
+                        return f"{origin}/{rest[0]}/{rest[1]}"
+    return origin
+
+
+def _normalize_sharepoint_probe_url(origin: str, probe_url: str) -> str:
+    """Convert SharePoint /shared?listurl=...&id=... SPA URLs to a direct onedrive.aspx URL."""
+    if not probe_url:
+        return origin
+    parsed = urlparse(probe_url)
+    if parsed.path.rstrip("/").lower() == "/shared":
+        qs = parse_qs(parsed.query)
+        item_id = (qs.get("id") or [""])[0]
+        share_tok = (qs.get("share") or [""])[0]
+        site_url = _extract_sharepoint_site_url(origin, probe_url)
+        if site_url != origin and item_id:
+            params: dict[str, str] = {"id": item_id}
+            if share_tok:
+                params["share"] = share_tok
+            return f"{site_url}/_layouts/15/onedrive.aspx?{urlencode(params, quote_via=quote)}"
+        return site_url or origin
+    return probe_url
+
+
 def _is_sharepoint_auth_valid(
     client: httpx.Client,
     origin: str,
@@ -178,31 +222,43 @@ def _is_sharepoint_auth_valid(
     """Return (True, account_email_or_hint) if cookies authenticate against SharePoint."""
     if not origin:
         return False, ""
-    api_url = f"{origin}/_api/web/currentuser"
+    site_url = _extract_sharepoint_site_url(origin, probe_url)
+    normalized_probe = _normalize_sharepoint_probe_url(origin, probe_url)
+    api_candidates = [f"{site_url}/_api/web/currentuser"]
+    if site_url != origin:
+        api_candidates.append(f"{origin}/_api/web/currentuser")
+
     try:
-        resp = client.get(
-            api_url,
-            headers={
-                "Accept": "application/json;odata=nometadata",
-                "User-Agent": _BROWSER_USER_AGENT,
-            },
-            follow_redirects=False,
-        )
-        if resp.status_code == 200:
-            ct = (resp.headers.get("content-type") or "").lower()
-            if "json" in ct or resp.text.lstrip().startswith("{"):
-                try:
-                    data = resp.json()
-                    hint = str(data.get("Email") or data.get("UserPrincipalName") or data.get("Title") or "")
-                    return True, hint
-                except Exception:
-                    return True, ""
-        # Some personal OneDrive sites disallow root /_api/web/currentuser but allow folder_url
-        if probe_url and resp.status_code in {401, 403, 404}:
-            parsed = urlparse(probe_url)
+        for api_url in api_candidates:
+            resp = client.get(
+                api_url,
+                headers={
+                    "Accept": "application/json;odata=nometadata",
+                    "User-Agent": _BROWSER_USER_AGENT,
+                },
+                follow_redirects=False,
+            )
+            if resp.status_code == 200:
+                ct = (resp.headers.get("content-type") or "").lower()
+                if "json" in ct or resp.text.lstrip().startswith("{"):
+                    try:
+                        data = resp.json()
+                        hint = str(
+                            data.get("Email")
+                            or data.get("UserPrincipalName")
+                            or data.get("Title")
+                            or ""
+                        )
+                        return True, hint
+                    except Exception:
+                        return True, ""
+
+        # Fallback: verify authenticated access to the normalized folder/OneDrive URL
+        if normalized_probe:
+            parsed = urlparse(normalized_probe)
             if parsed.netloc and "sharepoint.com" in parsed.netloc.lower():
                 r2 = client.get(
-                    probe_url,
+                    normalized_probe,
                     headers={"User-Agent": _BROWSER_USER_AGENT},
                     follow_redirects=False,
                 )
@@ -213,12 +269,14 @@ def _is_sharepoint_auth_valid(
                         return True, ""
                 if r2.status_code in {301, 302, 303, 307, 308} and "sharepoint.com" in loc and "login.microsoftonline.com" not in loc:
                     r3 = client.get(
-                        urljoin(probe_url, r2.headers["location"]),
+                        urljoin(normalized_probe, r2.headers["location"]),
                         headers={"User-Agent": _BROWSER_USER_AGENT},
                         follow_redirects=False,
                     )
-                    if r3.status_code == 200:
-                        return True, ""
+                    if r3.status_code == 200 and "login.microsoftonline.com" not in str(r3.url).lower():
+                        body_head = r3.text[:2048].lower()
+                        if "sign in to your account" not in body_head:
+                            return True, ""
     except Exception as exc:
         logger.debug("SharePoint session probe failed for %s: %s", origin, exc)
     return False, ""
@@ -589,6 +647,7 @@ class SessionRenewer:
                 }
 
             origin = infer_sharepoint_origin(None, target_url)
+            target_url = _normalize_sharepoint_probe_url(origin, target_url)
             logger.info("Bootstrapping new M365 session via automated headless login...")
             pw_state, pw_reason = _run_playwright_renew_sync(
                 {"cookies": [], "origins": []},
@@ -725,7 +784,7 @@ class SessionRenewer:
                 self._last_status[session_id] = res
                 return res
 
-            target_probe = target_url or origin
+            target_probe = _normalize_sharepoint_probe_url(origin, target_url or origin)
             jar = build_cookie_jar(state)
 
             with httpx.Client(

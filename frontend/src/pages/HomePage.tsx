@@ -9,7 +9,6 @@ import {
 } from "../api";
 import { BrandMark } from "../components/BrandMark";
 import { MotionBackdrop } from "../components/MotionBackdrop";
-import { PolaroidWireShowcase } from "../components/PolaroidWireShowcase";
 import { SnapPipelineHero } from "../components/SnapPipelineHero";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -69,20 +68,20 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
 
   return (
     <div className="relative min-h-dvh flex flex-col overflow-x-clip">
-      <MotionBackdrop />
+      <MotionBackdrop highlights={highlights} />
 
-      <main className="relative z-10 mx-auto w-full max-w-[540px] flex-1 px-4 pt-safe pb-12 space-y-5">
-        {/* Top Bar */}
+      <main className="relative z-10 mx-auto flex w-full max-w-[540px] flex-1 flex-col px-4 pt-safe pb-8 space-y-5">
+        {/* Top Bar with subtle paper pill backing so logo stays crisp over diagonal Polaroids */}
         <header className="flex items-center justify-between gap-2 pt-1">
           <motion.button
             type="button"
             whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.97 }}
             onClick={() => onNavigate("/")}
-            className="inline-flex min-h-[44px] items-center gap-2.5 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+            className="inline-flex min-h-[44px] items-center gap-2.5 rounded-2xl border-[1.5px] border-ink/85 bg-[#FAF8F3]/95 px-2.5 py-1.5 text-left shadow-brutal-xs backdrop-blur-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
           >
-            <BrandMark className="h-10 w-10 shrink-0 rounded-xl shadow-brutal-sm" />
-            <div className="min-w-0 leading-tight">
+            <BrandMark className="h-9 w-9 shrink-0 rounded-xl shadow-brutal-xs" />
+            <div className="min-w-0 leading-tight pr-1">
               <span className="block font-display text-lg font-bold tracking-tight text-ink">
                 BITSnap
               </span>
@@ -109,10 +108,10 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           }
         />
 
-        {/* Bold Highlighting Single-Row Sparkle Ribbon */}
+        {/* Bold Highlighting Single-Row Sparkle Ribbon (edge-to-edge on mobile, framed brutalist bar on desktop) */}
         <div
           aria-hidden="true"
-          className="marquee-wrap -mx-4 overflow-hidden border-y-[2.5px] border-ink bg-[#FFE047] py-2.5 shadow-[0_4px_0_#18181B]"
+          className="marquee-wrap -mx-4 sm:mx-0 overflow-hidden border-y-[2.5px] sm:border-[2.5px] sm:rounded-2xl border-ink bg-[#FFE047] py-2.5 shadow-[0_4px_0_#18181B] sm:shadow-[4px_4px_0_#18181B]"
         >
           <div
             className="animate-marquee items-center gap-5 px-4 font-display text-[13px] font-black uppercase tracking-[0.12em] text-ink"
@@ -260,12 +259,12 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                       </div>
 
                       {/* Unmistakable Thumb-Friendly Click/Tap CTA Strip */}
-                      <div className="hero-flash-sweep relative flex w-full items-center justify-between overflow-hidden rounded-xl border-[1.75px] border-ink bg-ink px-3.5 py-2.5 text-[#FFE047] shadow-[2px_2px_0_#E85D04] transition-colors duration-150 group-hover:bg-[#E85D04] group-hover:text-white group-hover:shadow-[2px_2px_0_#18181B]">
-                        <span className="inline-flex items-center gap-2 font-display text-[13px] font-extrabold tracking-wide">
+                      <div className="hero-flash-sweep relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-xl border-[1.75px] border-ink bg-ink px-3.5 py-2.5 text-[#FFE047] shadow-[2px_2px_0_#E85D04] transition-colors duration-150 group-hover:bg-[#E85D04] group-hover:text-white group-hover:shadow-[2px_2px_0_#18181B]">
+                        <span className="inline-flex items-center gap-2 font-display text-[13px] sm:text-sm font-extrabold tracking-wide whitespace-nowrap">
                           <Camera className="h-4 w-4 shrink-0" />
-                          <span>Tap to find your photos</span>
+                          <span>Find my photos</span>
                         </span>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider transition-transform duration-150 group-hover:translate-x-0.5">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider whitespace-nowrap transition-transform duration-150 group-hover:translate-x-0.5">
                           <Sparkles className="h-3 w-3" />
                           <span>Open</span>
                           <ArrowRight className="h-3.5 w-3.5" />
@@ -279,16 +278,17 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           </div>
         </motion.section>
 
-        {/* Full-Bleed 2-Wire Hanging Polaroids Clothesline + Eyed Sticker Cursors */}
-        <PolaroidWireShowcase highlights={highlights} onNavigate={onNavigate} />
+        {/* Open lower canvas window so the giant diagonal end-to-end Polaroid clothesline
+            sweeps across in full glory on both mobile and desktop before the footer */}
+        <div aria-hidden="true" className="min-h-[228px] sm:min-h-[248px] flex-1" />
 
         {/* Micro Footer Bar */}
         <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 pb-safe">
-          <span className="inline-flex items-center gap-1.5 rounded-full border-[1.25px] border-ink bg-butter px-2.5 py-1 text-[11px] font-bold text-ink shadow-brutal-xs">
+          <span className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-ink bg-butter px-3 py-1 text-[11px] font-bold text-ink shadow-brutal-xs">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
             Testing mode · Search selfies logged
           </span>
-          <span className="text-[11px] font-medium text-muted">
+          <span className="rounded-full border-[1.5px] border-ink/80 bg-[#FAF8F3]/95 px-2.5 py-1 text-[11px] font-bold text-ink shadow-brutal-xs">
             BITSnap · BITSoM Mumbai
           </span>
         </footer>

@@ -210,7 +210,7 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -6, scale: 0.96 }}
                 transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="flex flex-col items-center gap-1.5"
+                className="flex flex-col items-center gap-3"
               >
                 <p className="font-display text-[13px] sm:text-[17px] font-bold uppercase leading-none tracking-tight text-white whitespace-nowrap">
                   {activeStatement.top}

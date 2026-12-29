@@ -1,70 +1,159 @@
-import React from "react";
-import { motion } from "framer-motion";
+import React, { useMemo } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import {
+  CLIP_COLORS,
+  EyedStickerCursor,
+  IllustratedPolaroid,
+  NANO_PHOTO_POOL,
+} from "./ClipoIllustrations";
+import { cn } from "../lib/utils";
 
-/** Lightweight ambient neo-brutalist shapes drifting softly behind the page. */
-export const MotionBackdrop: React.FC = () => (
-  <div
-    aria-hidden="true"
-    className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
-  >
-    {/* Slowly spinning butter starburst (top-left) */}
-    <svg
-      viewBox="0 0 64 64"
-      className="animate-spin-slow absolute left-[6%] top-[10%] h-12 w-12 opacity-60 hidden sm:block"
+/** Sweeping Clipo-style Polaroid spiral ribbon (left) + hanging wire garland (right)
+ *  framing the entire drafting-grid page background on both mobile edges and desktop margins. */
+export const MotionBackdrop: React.FC = () => {
+  const prefersReduced = useReducedMotion();
+
+  // Compute graceful S-curve coordinates for 15 overlapping mini Polaroids down the left margin.
+  const spiralCards = useMemo(() => {
+    return Array.from({ length: 15 }).map((_, i) => {
+      const t = i / 14;
+      const topPct = 3 + t * 92;
+      const waveX = Math.sin(t * Math.PI * 2.1) * 44 + (t > 0.5 ? 24 : 0);
+      const rotate = Math.cos(t * Math.PI * 2.1) * 20;
+      const usePhoto = i % 2 === 0;
+      return {
+        id: i,
+        topPct,
+        xPx: waveX,
+        rotate,
+        photoUrl: usePhoto ? NANO_PHOTO_POOL[i % NANO_PHOTO_POOL.length] : undefined,
+        sceneVariant: i,
+        selected: i === 4 || i === 11,
+        selectionTag: i === 4 ? "CARD_08" : i === 11 ? "CARD_22" : undefined,
+      };
+    });
+  }, []);
+
+  // Right-margin hanging wire Polaroids
+  const hangingRight = useMemo(
+    () => [
+      { left: "10%", top: 10, variant: 0, photo: NANO_PHOTO_POOL[0], alt: false },
+      { left: "36%", top: 20, variant: 1, photo: undefined, alt: true },
+      { left: "62%", top: 18, variant: 2, photo: NANO_PHOTO_POOL[2], alt: false },
+      { left: "84%", top: 8, variant: 3, photo: undefined, alt: true },
+    ],
+    []
+  );
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
     >
-      <path
-        d="M32 4 L38 24 L58 18 L44 32 L58 46 L38 40 L32 60 L26 40 L6 46 L20 32 L6 18 L26 24 Z"
-        fill="#FCE38A"
-        stroke="#18181B"
-        strokeWidth="2.5"
-        strokeLinejoin="round"
-      />
-    </svg>
+      {/* Subtle sunlit corner pastel washes */}
+      <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-[#FDE047]/20 blur-3xl" />
+      <div className="absolute -right-24 top-[28%] h-80 w-80 rounded-full bg-[#F9A8D4]/20 blur-3xl" />
+      <div className="absolute -bottom-24 left-[10%] h-72 w-72 rounded-full bg-[#86EFAC]/20 blur-3xl" />
 
-    {/* Slowly spinning lavender starburst (mid-right) */}
-    <svg
-      viewBox="0 0 64 64"
-      className="animate-spin-slow absolute right-[5%] top-[44%] h-14 w-14 opacity-55 hidden sm:block"
-      style={{ animationDirection: "reverse", animationDuration: "22s" }}
-    >
-      <path
-        d="M32 6 L37 25 L56 20 L42 32 L56 44 L37 39 L32 58 L27 39 L8 44 L22 32 L8 20 L27 25 Z"
-        fill="#E5DEFF"
-        stroke="#18181B"
-        strokeWidth="2.5"
-        strokeLinejoin="round"
-      />
-    </svg>
+      {/* === LEFT MARGIN: SWEEPING POLAROID S-SPIRAL RIBBON === */}
+      <div className="absolute inset-y-0 -left-9 sm:left-[1%] lg:left-[4%] w-[150px] sm:w-[190px] opacity-40 sm:opacity-75 lg:opacity-90">
+        {spiralCards.map((card) => (
+          <motion.div
+            key={card.id}
+            animate={
+              prefersReduced
+                ? undefined
+                : { y: card.id % 2 === 0 ? [0, -5, 0] : [0, 5, 0] }
+            }
+            transition={{
+              duration: 5 + (card.id % 3),
+              repeat: Infinity,
+              ease: "easeInOut",
+            }}
+            style={{
+              top: `${card.topPct}%`,
+              left: `${36 + card.xPx}px`,
+              transform: `rotate(${card.rotate}deg)`,
+            }}
+            className="absolute w-[56px] sm:w-[68px]"
+          >
+            <IllustratedPolaroid
+              photoUrl={card.photoUrl}
+              sceneVariant={card.sceneVariant}
+              selected={card.selected}
+              selectionTag={card.selectionTag}
+            />
+          </motion.div>
+        ))}
 
-    {/* Drifting mint circle (bottom-left) */}
-    <motion.div
-      animate={{ y: [-10, 12], x: [-6, 8], rotate: [-4, 6] }}
-      transition={{ duration: 7, repeat: Infinity, repeatType: "mirror", ease: "easeInOut" }}
-      className="absolute bottom-[14%] left-[7%] h-9 w-9 rounded-full border-[1.5px] border-ink bg-mint opacity-65 hidden sm:block"
-    />
+        {/* Cute hot-pink eyed sticker cursor gliding beside the spiral */}
+        <motion.div
+          animate={
+            prefersReduced
+              ? undefined
+              : { x: [78, 108, 86, 78], y: [18, 42, 68, 18], rotate: [-10, 8, -4, -10] }
+          }
+          transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
+          className="absolute top-[22%] left-0 hidden sm:block"
+        >
+          <EyedStickerCursor fill="#F472B6" className="h-11 w-11" />
+        </motion.div>
+      </div>
 
-    {/* Drifting peach pill (top-right) */}
-    <motion.div
-      animate={{ y: [8, -12], rotate: [12, -8] }}
-      transition={{ duration: 6.5, repeat: Infinity, repeatType: "mirror", ease: "easeInOut" }}
-      className="absolute right-[9%] top-[16%] h-6 w-12 rounded-full border-[1.5px] border-ink bg-peach opacity-65 hidden sm:block"
-    />
+      {/* === RIGHT MARGIN: HANGING WIRE GARLAND WITH PASTEL CLIPS === */}
+      <div className="absolute top-[8%] -right-12 sm:right-[1%] lg:right-[3%] w-[210px] sm:w-[270px] h-[160px] opacity-40 sm:opacity-75 lg:opacity-90">
+        <svg viewBox="0 0 280 70" className="absolute inset-x-0 top-0 w-full h-[64px]" fill="none">
+          <path
+            d="M0 10 Q140 52 280 12"
+            stroke="#18181B"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <circle cx="4" cy="10" r="4" fill="#FAF8F3" stroke="#18181B" strokeWidth="1.8" />
+          <circle cx="276" cy="12" r="4" fill="#FAF8F3" stroke="#18181B" strokeWidth="1.8" />
+        </svg>
 
-    {/* Subtle drifting viewfinder bracket (bottom-right) */}
-    <motion.svg
-      viewBox="0 0 40 40"
-      animate={{ y: [6, -10], rotate: [-6, 6] }}
-      transition={{ duration: 8, repeat: Infinity, repeatType: "mirror", ease: "easeInOut" }}
-      className="absolute bottom-[10%] right-[8%] h-11 w-11 opacity-40 hidden sm:block"
-      fill="none"
-    >
-      <path
-        d="M14 6H8C6.9 6 6 6.9 6 8V14M26 6H32C33.1 6 34 6.9 34 8V14M34 26V32C34 33.1 33.1 34 32 34H26M14 34H8C6.9 34 6 33.1 6 32V26"
-        stroke="#18181B"
-        strokeWidth="3"
-        strokeLinecap="round"
-      />
-      <circle cx="20" cy="20" r="4" fill="#FCE38A" stroke="#18181B" strokeWidth="2.5" />
-    </motion.svg>
-  </div>
-);
+        {hangingRight.map((p, i) => (
+          <div
+            key={i}
+            style={{ left: p.left, top: `${p.top + 14}px` }}
+            className={cn(
+              "absolute w-[56px] sm:w-[64px] -translate-x-1/2",
+              !prefersReduced && (p.alt ? "animate-pendulum-alt" : "animate-pendulum")
+            )}
+          >
+            <IllustratedPolaroid
+              photoUrl={p.photo}
+              sceneVariant={p.variant}
+              showClip
+              clipColor={CLIP_COLORS[i % CLIP_COLORS.length]}
+              selected={i === 2}
+              selectionTag={i === 2 ? "MATCH!" : undefined}
+            />
+          </div>
+        ))}
+      </div>
+
+      {/* Lower-right floating blue eyed cursor + mini Polaroid trio */}
+      <div className="absolute bottom-[10%] -right-6 sm:right-[3%] lg:right-[6%] w-[150px] h-[170px] opacity-35 sm:opacity-75 lg:opacity-90">
+        <div className="absolute right-4 bottom-6 w-[64px] rotate-6">
+          <IllustratedPolaroid sceneVariant={4} photoUrl={NANO_PHOTO_POOL[3]} />
+        </div>
+        <div className="absolute right-12 bottom-16 w-[60px] -rotate-12">
+          <IllustratedPolaroid sceneVariant={1} selected selectionTag="98%" />
+        </div>
+        <motion.div
+          animate={
+            prefersReduced
+              ? undefined
+              : { y: [-6, 8, -6], x: [0, -10, 0], rotate: [6, -6, 6] }
+          }
+          transition={{ duration: 6.8, repeat: Infinity, ease: "easeInOut" }}
+          className="absolute right-6 bottom-2 hidden sm:block"
+        >
+          <EyedStickerCursor fill="#3B82F6" flip className="h-11 w-11" />
+        </motion.div>
+      </div>
+    </div>
+  );
+};

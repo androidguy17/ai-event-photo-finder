@@ -8,7 +8,9 @@ import {
   type PublicEvent,
 } from "../api";
 import { BrandMark } from "../components/BrandMark";
+import { ClipoJiffyPills } from "../components/ClipoJiffyPills";
 import { MotionBackdrop } from "../components/MotionBackdrop";
+import { PolaroidWireShowcase } from "../components/PolaroidWireShowcase";
 import { SnapPipelineHero } from "../components/SnapPipelineHero";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -20,12 +22,19 @@ interface HomePageProps {
 }
 
 const TILE_PALETTES = ["bg-butter", "bg-lavender", "bg-mint", "bg-peach"];
-const TICKER_PHRASES = [
-  "BITSOM CAMPUS SNAPS",
-  "FLASH A SELFIE",
-  "SAVE DIRECT TO GALLERY",
+
+const TOP_CONVEYOR = [
+  "1,500+ SNAPS",
+  "FOUND IN A JIFFY",
+  "BITSOM CAMPUS",
+  "REAL FULL-RES",
+];
+
+const BOTTOM_CONVEYOR = [
+  "ONE SELFIE",
+  "STRAIGHT TO GALLERY",
   "NO ZIP NEEDED",
-  "FULL HD PHOTOS",
+  "GROUP & SOLO SHOTS",
 ];
 
 function fallbackEmoji(title: string, idx: number): string {
@@ -38,6 +47,13 @@ function fallbackEmoji(title: string, idx: number): string {
   if (low.includes("music") || low.includes("concert") || low.includes("dj")) return "🎶";
   return ["📸", "🎉", "✨", "🔥"][idx % 4];
 }
+
+/** Tiny inline Polaroid icon used inside the dual yellow + pink Clipo conveyor bands. */
+const MiniPolaroidGlyph: React.FC<{ accent: string }> = ({ accent }) => (
+  <span className="inline-flex h-5 w-5 shrink-0 flex-col rounded-[2px] border border-ink bg-white p-[1.5px] pb-[3px] shadow-[1px_1px_0_rgba(24,24,27,0.25)]">
+    <span style={{ backgroundColor: accent }} className="block h-full w-full rounded-[1px]" />
+  </span>
+);
 
 export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   const [events, setEvents] = useState<PublicEvent[]>([]);
@@ -62,16 +78,11 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
     [events]
   );
 
-  const marqueeItems = useMemo(() => {
-    if (highlights.length === 0) return [];
-    const base = highlights.length < 5 ? [...highlights, ...highlights, ...highlights] : highlights;
-    return [...base, ...base];
-  }, [highlights]);
-
-  const tickerLoop = useMemo(() => [...TICKER_PHRASES, ...TICKER_PHRASES], []);
+  const topLoop = useMemo(() => [...TOP_CONVEYOR, ...TOP_CONVEYOR], []);
+  const bottomLoop = useMemo(() => [...BOTTOM_CONVEYOR, ...BOTTOM_CONVEYOR], []);
 
   return (
-    <div className="relative min-h-dvh flex flex-col bg-paper overflow-x-clip">
+    <div className="relative min-h-dvh flex flex-col overflow-x-clip">
       <MotionBackdrop />
 
       <main className="relative z-10 mx-auto w-full max-w-[540px] flex-1 px-4 pt-safe pb-12 space-y-4">
@@ -101,7 +112,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           </Button>
         </header>
 
-        {/* Interactive Clipo + Wowww.art-Inspired Motion-Graphic Hero */}
+        {/* Approved Top Hero: 35mm Film-Reel + 3-Bot Squad + Dark Face-Lock Box */}
         <SnapPipelineHero
           highlights={highlights}
           totalPhotos={totalPhotos}
@@ -112,57 +123,45 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           }
         />
 
-        {/* Opposite-direction Kinetic Ticker Ribbon */}
+        {/* Clipo-Style Stacked Dual Conveyor Ribbon (Sunshine Yellow + Punchy Pink!) */}
         <div
           aria-hidden="true"
-          className="marquee-wrap -mx-4 overflow-hidden border-y-[1.5px] border-ink bg-butter py-1.5"
+          className="marquee-wrap -mx-4 overflow-hidden border-y-[1.5px] border-ink shadow-brutal-xs"
         >
-          <div className="animate-marquee-reverse gap-5 px-4 font-display text-[11px] font-bold tracking-wider text-ink">
-            {tickerLoop.map((phrase, idx) => (
-              <span key={`${phrase}-${idx}`} className="inline-flex items-center gap-5 whitespace-nowrap">
-                <span>✦</span>
-                <span>{phrase}</span>
-              </span>
-            ))}
+          {/* Track 1: Sunshine Yellow scrolling left */}
+          <div className="bg-[#FDE047] py-1.5 overflow-hidden">
+            <div
+              className="animate-marquee gap-4 px-3 font-display text-[11px] font-bold tracking-wider text-ink items-center"
+              style={{ animationDuration: "20s" }}
+            >
+              {topLoop.map((phrase, idx) => (
+                <span key={`t-${idx}`} className="inline-flex items-center gap-2.5 whitespace-nowrap">
+                  <MiniPolaroidGlyph accent={["#F472B6", "#3B82F6", "#34D399", "#F57E10"][idx % 4]} />
+                  <span>{phrase}</span>
+                  <span className="opacity-60">→</span>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* Track 2: Punchy Clipo Pink scrolling right */}
+          <div className="border-t-[1.5px] border-ink bg-[#F9A8D4] py-1.5 overflow-hidden">
+            <div
+              className="animate-marquee-reverse gap-4 px-3 font-display text-[11px] font-bold tracking-wider text-ink items-center"
+              style={{ animationDuration: "22s" }}
+            >
+              {bottomLoop.map((phrase, idx) => (
+                <span key={`b-${idx}`} className="inline-flex items-center gap-2.5 whitespace-nowrap">
+                  <span className="opacity-60">←</span>
+                  <span>{phrase}</span>
+                  <MiniPolaroidGlyph accent={["#FDE047", "#A7F3D0", "#93C5FD", "#FFFFFF"][idx % 4]} />
+                </span>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Live Animated Polaroid Filmstrip Marquee */}
-        {marqueeItems.length > 0 && (
-          <section
-            aria-label="Recent campus snaps"
-            className="marquee-wrap -mx-4 overflow-hidden py-1"
-          >
-            <div className="animate-marquee gap-3 px-4">
-              {marqueeItems.map((item, idx) => (
-                <button
-                  key={`${item.event_slug}-${item.photo_id}-${idx}`}
-                  type="button"
-                  onClick={() => onNavigate(`/e/${encodeURIComponent(item.event_slug)}`)}
-                  className={cn(
-                    "group/p flex w-[112px] shrink-0 flex-col rounded-xl border-[1.5px] border-ink bg-surface p-1.5 pb-2 shadow-brutal-xs transition-transform duration-150 hover:scale-105 hover:z-10 hover:rotate-0",
-                    idx % 2 === 0 ? "-rotate-2" : "rotate-2"
-                  )}
-                >
-                  <div className="aspect-[4/3] w-full overflow-hidden rounded-lg border border-ink/80 bg-cream">
-                    <img
-                      src={item.thumbnail_url}
-                      alt={item.event_title}
-                      loading="lazy"
-                      className="h-full w-full object-cover object-[50%_20%]"
-                    />
-                  </div>
-                  <span className="mt-1.5 flex w-full items-center justify-center gap-1 truncate px-0.5 font-display text-[10px] font-bold text-ink">
-                    <span>{item.event_emoji || fallbackEmoji(item.event_title, idx)}</span>
-                    <span className="truncate">{item.event_title}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Vibrant Campus Events Bento Card with Spring Stagger */}
+        {/* Vibrant Campus Events Bento Card */}
         <motion.section
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -274,6 +273,12 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
             </div>
           )}
         </motion.section>
+
+        {/* Full-Bleed 2-Wire Hanging Polaroids Clothesline + Eyed Sticker Cursors */}
+        <PolaroidWireShowcase highlights={highlights} onNavigate={onNavigate} />
+
+        {/* Clipo 01 / 02 / 03 Animated Pill Micro-Stages ("Yours in a jiffy") */}
+        <ClipoJiffyPills totalPhotos={totalPhotos} />
 
         {/* Micro Footer Bar */}
         <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 pb-safe">

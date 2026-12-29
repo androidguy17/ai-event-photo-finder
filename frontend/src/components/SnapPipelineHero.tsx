@@ -12,8 +12,226 @@ interface SnapPipelineHeroProps {
 
 type Beat = "scan" | "found" | "drag" | "saved";
 
+interface PeerPreset {
+  skin: string;
+  hair: string;
+  style: number; // 0..7 distinct hairstyles
+  mouth: "smile" | "grin" | "small";
+  facialHair?: "beard" | "mustache";
+  earrings?: boolean;
+  blush?: boolean;
+}
+
+const PEER_PRESETS: PeerPreset[] = [
+  { skin: "#F7D9C4", hair: "#27272A", style: 0, mouth: "smile", earrings: true },        // long straight hair + earrings
+  { skin: "#8F5636", hair: "#18181B", style: 1, mouth: "grin", blush: true },            // fluffy curly afro
+  { skin: "#D59A72", hair: "#3B2418", style: 2, mouth: "smile", blush: true },           // high top bun + bangs
+  { skin: "#C88B63", hair: "#27272A", style: 3, mouth: "small", facialHair: "beard" },   // short spiky crop + beard
+  { skin: "#EAC0A2", hair: "#5C3A21", style: 4, mouth: "grin", earrings: true },         // side-swept waves + earrings
+  { skin: "#B67750", hair: "#18181B", style: 5, mouth: "grin" },                         // high ponytail
+  { skin: "#F2C9AC", hair: "#3F3F46", style: 6, mouth: "smile", facialHair: "mustache" },// short side-part + mustache
+  { skin: "#E2B190", hair: "#2C1B12", style: 7, mouth: "smile", blush: true },           // shoulder bob + side fringe
+];
+
+const PeerAvatar: React.FC<{
+  cx: number;
+  cy: number;
+  preset: PeerPreset;
+  shirt: string;
+  isCenter?: boolean;
+}> = ({ cx, cy, preset, shirt, isCenter = false }) => {
+  const r = isCenter ? 8 : 7.3;
+  const shoulderW = isCenter ? 14 : 12.5;
+  const shoulderTop = cy + r + 3.5;
+
+  return (
+    <g opacity={isCenter ? 0.94 : 0.88}>
+      {/* Hair drawn behind head (long, curly, ponytail, waves, bob) */}
+      {preset.style === 0 && (
+        <path
+          d={`M${cx - r - 2} ${cy - 1}C${cx - r - 3} ${cy + 14} ${cx - r - 1} ${cy + 18} ${cx - r + 2} ${cy + 19}L${cx + r - 2} ${cy + 19}C${cx + r + 1} ${cy + 18} ${cx + r + 3} ${cy + 14} ${cx + r + 2} ${cy - 1}Z`}
+          fill={preset.hair}
+          stroke="#18181B"
+          strokeWidth="1.2"
+        />
+      )}
+      {preset.style === 1 && (
+        <g fill={preset.hair} stroke="#18181B" strokeWidth="1.1">
+          <circle cx={cx - r + 0.5} cy={cy - 4.5} r="4.6" />
+          <circle cx={cx + r - 0.5} cy={cy - 4.5} r="4.6" />
+          <circle cx={cx} cy={cy - r - 1} r="5.2" />
+          <circle cx={cx - r - 1.5} cy={cy + 0.5} r="4" />
+          <circle cx={cx + r + 1.5} cy={cy + 0.5} r="4" />
+        </g>
+      )}
+      {preset.style === 2 && (
+        <circle
+          cx={cx}
+          cy={cy - r - 2.6}
+          r="4.2"
+          fill={preset.hair}
+          stroke="#18181B"
+          strokeWidth="1.3"
+        />
+      )}
+      {preset.style === 4 && (
+        <path
+          d={`M${cx - r - 2.2} ${cy - 2}Q${cx - r - 3.5} ${cy + 9} ${cx - r - 1} ${cy + 16}L${cx + r + 1} ${cy + 16}Q${cx + r + 3.5} ${cy + 9} ${cx + r + 2.2} ${cy - 2}Z`}
+          fill={preset.hair}
+          stroke="#18181B"
+          strokeWidth="1.1"
+        />
+      )}
+      {preset.style === 5 && (
+        <path
+          d={`M${cx + r - 1} ${cy - r + 1}Q${cx + r + 6} ${cy - 3} ${cx + r + 3.5} ${cy + 10}Q${cx + r + 0.5} ${cy + 8} ${cx + r - 1} ${cy - 1}Z`}
+          fill={preset.hair}
+          stroke="#18181B"
+          strokeWidth="1.2"
+        />
+      )}
+      {preset.style === 7 && (
+        <path
+          d={`M${cx - r - 2} ${cy - 1}Q${cx - r - 2} ${cy + 10} ${cx - r + 1} ${cy + 11.5}L${cx + r - 1} ${cy + 11.5}Q${cx + r + 2} ${cy + 10} ${cx + r + 2} ${cy - 1}Z`}
+          fill={preset.hair}
+          stroke="#18181B"
+          strokeWidth="1.2"
+        />
+      )}
+
+      {/* Shoulders / muted pastel outfit */}
+      <path
+        d={`M${cx - shoulderW} 52C${cx - shoulderW} ${shoulderTop + 4} ${cx - shoulderW / 2} ${shoulderTop} ${cx} ${shoulderTop}C${cx + shoulderW / 2} ${shoulderTop} ${cx + shoulderW} ${shoulderTop + 4} ${cx + shoulderW} 52Z`}
+        fill={shirt}
+        stroke="#18181B"
+        strokeWidth="1.45"
+      />
+
+      {/* Head */}
+      <circle cx={cx} cy={cy} r={r} fill={preset.skin} stroke="#18181B" strokeWidth="1.45" />
+
+      {/* Front hair / bangs / crop */}
+      {preset.style === 0 && (
+        <path
+          d={`M${cx - r} ${cy - 1}C${cx - r} ${cy - r - 1} ${cx + r} ${cy - r - 1} ${cx + r} ${cy - 1}C${cx + r - 2} ${cy - 5} ${cx + 2} ${cy - 5} ${cx} ${cy - 3}C${cx - 2} ${cy - 5} ${cx - r + 2} ${cy - 5} ${cx - r} ${cy - 1}Z`}
+          fill={preset.hair}
+        />
+      )}
+      {preset.style === 1 && (
+        <path
+          d={`M${cx - r} ${cy - 1.5}C${cx - r + 1} ${cy - r} ${cx + r - 1} ${cy - r} ${cx + r} ${cy - 1.5}C${cx + 4} ${cy - 5.5} ${cx - 4} ${cy - 5.5} ${cx - r} ${cy - 1.5}Z`}
+          fill={preset.hair}
+        />
+      )}
+      {preset.style === 2 && (
+        <path
+          d={`M${cx - r} ${cy - 1}C${cx - r} ${cy - r - 0.5} ${cx + r} ${cy - r - 0.5} ${cx + r} ${cy - 1}L${cx + r - 1.5} ${cy - 3}L${cx - r + 1.5} ${cy - 3}Z`}
+          fill={preset.hair}
+        />
+      )}
+      {preset.style === 3 && (
+        <path
+          d={`M${cx - r} ${cy - 1.5}L${cx - r + 1.5} ${cy - r - 1}L${cx - 2.5} ${cy - r + 0.5}L${cx} ${cy - r - 1.8}L${cx + 3} ${cy - r + 0.2}L${cx + r - 1} ${cy - r - 0.6}L${cx + r} ${cy - 1.5}C${cx + 4} ${cy - 5} ${cx - 4} ${cy - 5} ${cx - r} ${cy - 1.5}Z`}
+          fill={preset.hair}
+          stroke="#18181B"
+          strokeWidth="0.9"
+          strokeLinejoin="round"
+        />
+      )}
+      {preset.style === 4 && (
+        <path
+          d={`M${cx - r} ${cy - 1}C${cx - r} ${cy - r - 0.8} ${cx + r} ${cy - r - 0.8} ${cx + r} ${cy - 1}C${cx + 5} ${cy - 6} ${cx - 2} ${cy - 2.5} ${cx - r} ${cy - 1}Z`}
+          fill={preset.hair}
+        />
+      )}
+      {preset.style === 5 && (
+        <path
+          d={`M${cx - r} ${cy - 1.5}C${cx - r} ${cy - r - 0.5} ${cx + r} ${cy - r - 0.5} ${cx + r} ${cy - 1.5}C${cx + 4} ${cy - 5} ${cx - 4} ${cy - 5} ${cx - r} ${cy - 1.5}Z`}
+          fill={preset.hair}
+        />
+      )}
+      {preset.style === 6 && (
+        <path
+          d={`M${cx - r} ${cy - 1.5}C${cx - r - 0.5} ${cy - r - 0.5} ${cx + r + 0.5} ${cy - r - 0.5} ${cx + r} ${cy - 1.5}C${cx + 4} ${cy - 6.2} ${cx - 3.5} ${cy - 3} ${cx - r} ${cy - 1.5}Z`}
+          fill={preset.hair}
+        />
+      )}
+      {preset.style === 7 && (
+        <path
+          d={`M${cx - r - 0.5} ${cy}C${cx - r} ${cy - r - 0.8} ${cx + r} ${cy - r - 0.8} ${cx + r + 0.5} ${cy}C${cx + 4} ${cy - 4.5} ${cx - 1} ${cy - 3} ${cx - r - 0.5} ${cy}Z`}
+          fill={preset.hair}
+        />
+      )}
+
+      {/* Optional earrings */}
+      {preset.earrings && (
+        <>
+          <circle cx={cx - r - 0.4} cy={cy + 2.2} r="1" fill="#FCE38A" stroke="#18181B" strokeWidth="0.6" />
+          <circle cx={cx + r + 0.4} cy={cy + 2.2} r="1" fill="#FCE38A" stroke="#18181B" strokeWidth="0.6" />
+        </>
+      )}
+
+      {/* Optional beard / mustache */}
+      {preset.facialHair === "beard" && (
+        <path
+          d={`M${cx - r + 1.2} ${cy + 2.2}Q${cx} ${cy + r + 2.5} ${cx + r - 1.2} ${cy + 2.2}Q${cx} ${cy + r - 1.5} ${cx - r + 1.2} ${cy + 2.2}Z`}
+          fill={preset.hair}
+          opacity="0.88"
+        />
+      )}
+      {preset.facialHair === "mustache" && (
+        <path
+          d={`M${cx - 2.6} ${cy + 2.4}Q${cx} ${cy + 1.2} ${cx + 2.6} ${cy + 2.4}`}
+          fill="none"
+          stroke={preset.hair}
+          strokeWidth="1.4"
+          strokeLinecap="round"
+        />
+      )}
+
+      {/* Eyes */}
+      <circle cx={cx - 2.4} cy={cy + 0.6} r="0.95" fill="#18181B" />
+      <circle cx={cx + 2.4} cy={cy + 0.6} r="0.95" fill="#18181B" />
+
+      {/* Optional rosy cheeks */}
+      {preset.blush && (
+        <>
+          <ellipse cx={cx - 4.3} cy={cy + 2.5} rx="1.4" ry="0.8" fill="#FF9AA2" opacity="0.6" />
+          <ellipse cx={cx + 4.3} cy={cy + 2.5} rx="1.4" ry="0.8" fill="#FF9AA2" opacity="0.6" />
+        </>
+      )}
+
+      {/* Varied mouth expression */}
+      {preset.mouth === "grin" ? (
+        <path
+          d={`M${cx - 2.3} ${cy + 3.4}Q${cx} ${cy + 6.1} ${cx + 2.3} ${cy + 3.4}Z`}
+          fill="#FFFFFF"
+          stroke="#18181B"
+          strokeWidth="0.9"
+        />
+      ) : preset.mouth === "small" ? (
+        <path
+          d={`M${cx - 1.5} ${cy + 4}Q${cx} ${cy + 4.9} ${cx + 1.5} ${cy + 4}`}
+          fill="none"
+          stroke="#18181B"
+          strokeWidth="1"
+          strokeLinecap="round"
+        />
+      ) : (
+        <path
+          d={`M${cx - 2.1} ${cy + 3.7}Q${cx} ${cy + 5.4} ${cx + 2.1} ${cy + 3.7}`}
+          fill="none"
+          stroke="#18181B"
+          strokeWidth="1.05"
+          strokeLinecap="round"
+        />
+      )}
+    </g>
+  );
+};
+
 /** Tiny reusable 3-person group photo illustration.
- *  When `hasHero` is true, the distinct BITSoM orange-jacket + glasses student stands out! */
+ *  Every peer has a unique hairstyle & skin tone; when `hasHero` is true, the orange-jacket hero stands out! */
 const GroupPhotoFrame: React.FC<{
   bg: string;
   hasHero?: boolean;
@@ -27,84 +245,44 @@ const GroupPhotoFrame: React.FC<{
     ["#D1D5DB", "#BAE6FD", "#E9D5FF"],
   ][variant % 4];
 
-  const hairColors = ["#52525B", "#71717A", "#3F3F46"];
+  const leftPreset = PEER_PRESETS[(variant * 3) % PEER_PRESETS.length];
+  const rightPreset = PEER_PRESETS[(variant * 3 + 1) % PEER_PRESETS.length];
+  const centerPreset = PEER_PRESETS[(variant * 3 + 2) % PEER_PRESETS.length];
 
   return (
     <svg viewBox="0 0 84 52" className="h-full w-full block" aria-hidden="true">
       <rect width="84" height="52" fill={bg} />
-      {/* Subtle studio background arch/dots */}
       <circle cx="14" cy="12" r="9" fill="#FFFFFF" opacity="0.35" />
       <circle cx="72" cy="14" r="7" fill="#FFFFFF" opacity="0.3" />
 
-      {/* Left Peer (muted) */}
-      <g opacity={hasHero ? 0.85 : 0.95}>
-        <path
-          d="M6 52C6 41 12 36 19 36C26 36 32 41 32 52Z"
-          fill={peerColors[0]}
-          stroke="#18181B"
-          strokeWidth="1.5"
-        />
-        <circle cx="19" cy="24" r="7.5" fill="#F2D7C9" stroke="#18181B" strokeWidth="1.5" />
-        <path
-          d="M11.5 23C11.5 16.5 15 14 19 14C23.5 14 26.5 16.8 26.5 23C24 20 15 19.5 11.5 23Z"
-          fill={hairColors[variant % 3]}
-          stroke="#18181B"
-          strokeWidth="1.2"
-        />
-        <circle cx="16.5" cy="24.5" r="0.9" fill="#18181B" />
-        <circle cx="21.5" cy="24.5" r="0.9" fill="#18181B" />
-        <path d="M17 27.8Q19 29.4 21 27.8" fill="none" stroke="#18181B" strokeWidth="1" strokeLinecap="round" />
-      </g>
+      {/* Left Peer (unique hairstyle & skin tone) */}
+      <PeerAvatar cx={19} cy={24} preset={leftPreset} shirt={peerColors[0]} />
 
-      {/* Right Peer (muted) */}
-      <g opacity={hasHero ? 0.85 : 0.95}>
-        <path
-          d="M52 52C52 41 58 36 65 36C72 36 78 41 78 52Z"
-          fill={peerColors[1]}
-          stroke="#18181B"
-          strokeWidth="1.5"
-        />
-        <circle cx="65" cy="24.5" r="7.5" fill="#E8C2A8" stroke="#18181B" strokeWidth="1.5" />
-        <path
-          d="M57.5 23C57.5 16.5 61 14 65 14C69.5 14 72.5 17 72.5 23.5C70 20.5 60.5 20 57.5 23Z"
-          fill={hairColors[(variant + 1) % 3]}
-          stroke="#18181B"
-          strokeWidth="1.2"
-        />
-        <circle cx="62.5" cy="25" r="0.9" fill="#18181B" />
-        <circle cx="67.5" cy="25" r="0.9" fill="#18181B" />
-        <path d="M63 28.2Q65 29.8 67 28.2" fill="none" stroke="#18181B" strokeWidth="1" strokeLinecap="round" />
-      </g>
+      {/* Right Peer (unique hairstyle & skin tone) */}
+      <PeerAvatar cx={65} cy={24.5} preset={rightPreset} shirt={peerColors[1]} />
 
-      {/* Center Student: Either distinct Orange-Jacket Hero OR muted peer */}
+      {/* Center Student: Either distinct Orange-Jacket Hero OR unique muted peer */}
       {hasHero ? (
         <g>
-          {/* Bright BITSoM Orange Jacket */}
           <path
             d="M27 52C27 38.5 33.5 33 42 33C50.5 33 57 38.5 57 52Z"
             fill="#F57E10"
             stroke="#18181B"
             strokeWidth="1.6"
           />
-          {/* White Inner Tee */}
           <path d="M38 33.5L42 48L46 33.5Z" fill="#FFFFFF" stroke="#18181B" strokeWidth="1.2" />
-          {/* Head */}
           <circle cx="42" cy="21.5" r="9" fill="#F2C7A5" stroke="#18181B" strokeWidth="1.6" />
-          {/* Dark Hair */}
           <path
             d="M33 20.5C32.5 12.5 37.5 9.5 42.5 10C48 10.5 51.5 14 51 20.5C47.5 15.5 38 15 33 20.5Z"
             fill="#18181B"
           />
-          {/* Round Signature Glasses */}
           <circle cx="38.5" cy="21.8" r="2.7" fill="#FFFFFF" fillOpacity="0.45" stroke="#18181B" strokeWidth="1.25" />
           <circle cx="45.5" cy="21.8" r="2.7" fill="#FFFFFF" fillOpacity="0.45" stroke="#18181B" strokeWidth="1.25" />
           <line x1="41.2" y1="21.8" x2="42.8" y2="21.8" stroke="#18181B" strokeWidth="1.2" />
           <circle cx="38.5" cy="22" r="0.95" fill="#18181B" />
           <circle cx="45.5" cy="22" r="0.95" fill="#18181B" />
-          {/* Happy smile */}
           <path d="M39.5 26.2Q42 28.4 44.5 26.2" fill="none" stroke="#18181B" strokeWidth="1.3" strokeLinecap="round" />
 
-          {/* Optional Blue AI Face-Lock Box */}
           {highlightBox && (
             <g stroke="#2563EB" strokeWidth="1.8" fill="none" strokeLinecap="round">
               <path d="M30 14V10H34" />
@@ -115,24 +293,7 @@ const GroupPhotoFrame: React.FC<{
           )}
         </g>
       ) : (
-        <g opacity="0.92">
-          <path
-            d="M28 52C28 40 34 35 42 35C50 35 56 40 56 52Z"
-            fill={peerColors[2]}
-            stroke="#18181B"
-            strokeWidth="1.5"
-          />
-          <circle cx="42" cy="23" r="8" fill="#EAC8B4" stroke="#18181B" strokeWidth="1.5" />
-          <path
-            d="M34 22C34 14.5 38 12.5 42 12.5C46.5 12.5 50 15 50 22C47 18.5 37 18.5 34 22Z"
-            fill={hairColors[(variant + 2) % 3]}
-            stroke="#18181B"
-            strokeWidth="1.2"
-          />
-          <circle cx="39.5" cy="23.5" r="0.95" fill="#18181B" />
-          <circle cx="44.5" cy="23.5" r="0.95" fill="#18181B" />
-          <path d="M40 27Q42 28.5 44 27" fill="none" stroke="#18181B" strokeWidth="1.1" strokeLinecap="round" />
-        </g>
+        <PeerAvatar cx={42} cy={23} preset={centerPreset} shirt={peerColors[2]} isCenter />
       )}
     </svg>
   );
@@ -260,20 +421,20 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
       { bg: "#FEF9E7", hasHero: true, variant: 1 },
       { bg: "#ECFDF5", hasHero: false, variant: 2 },
       { bg: "#F8FAFC", hasHero: false, variant: 3 },
-      { bg: "#FFF1E6", hasHero: true, variant: 0 },
-      { bg: "#F3F0FF", hasHero: false, variant: 1 },
+      { bg: "#FFF1E6", hasHero: true, variant: 4 },
+      { bg: "#F3F0FF", hasHero: false, variant: 5 },
     ],
     []
   );
 
   const bottomFrames = useMemo(
     () => [
-      { bg: "#ECFDF5", hasHero: false, variant: 3 },
-      { bg: "#F3F0FF", hasHero: false, variant: 2 },
-      { bg: "#FEF9E7", hasHero: true, variant: 0 },
-      { bg: "#F8FAFC", hasHero: false, variant: 1 },
-      { bg: "#ECFDF5", hasHero: true, variant: 2 },
-      { bg: "#FFF1E6", hasHero: false, variant: 3 },
+      { bg: "#ECFDF5", hasHero: false, variant: 6 },
+      { bg: "#F3F0FF", hasHero: false, variant: 7 },
+      { bg: "#FEF9E7", hasHero: true, variant: 8 },
+      { bg: "#F8FAFC", hasHero: false, variant: 9 },
+      { bg: "#ECFDF5", hasHero: true, variant: 10 },
+      { bg: "#FFF1E6", hasHero: false, variant: 11 },
     ],
     []
   );

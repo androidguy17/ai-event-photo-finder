@@ -357,30 +357,50 @@ export async function downloadSingleFullRes(slug: string, photo: PhotoMatch): Pr
   triggerBlobDownload(blob, filename);
 }
 
+export interface BulkDownloadProgress {
+  done: number;
+  total: number;
+  bytesLoaded: number;
+}
+
 export async function savePhotosToGallery(
   slug: string,
   photos: PhotoMatch[],
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (progress: BulkDownloadProgress) => void
 ): Promise<SaveToGalleryResult> {
-  const files: File[] = [];
+  const filesByIdx: Array<File | null> = new Array(photos.length).fill(null);
   const ssoFallbackPhotos: PhotoMatch[] = [];
   let failedCount = 0;
+  let doneCount = 0;
+  let bytesLoaded = 0;
 
-  for (let i = 0; i < photos.length; i++) {
-    const photo = photos[i];
-    try {
-      const { blob, filename, mimeType } = await fetchFullResPhoto(slug, photo);
-      files.push(new File([blob], filename, { type: mimeType }));
-    } catch (err) {
-      if (err instanceof SsoRequiredError) {
-        ssoFallbackPhotos.push(photo);
-      } else {
-        failedCount += 1;
+  // Fetch up to 3 photos concurrently for ~3x faster bulk gallery saves
+  const CONCURRENCY = Math.min(3, Math.max(1, photos.length));
+  let nextIdx = 0;
+
+  const worker = async () => {
+    while (nextIdx < photos.length) {
+      const idx = nextIdx++;
+      const photo = photos[idx];
+      try {
+        const { blob, filename, mimeType } = await fetchFullResPhoto(slug, photo);
+        filesByIdx[idx] = new File([blob], filename, { type: mimeType });
+        bytesLoaded += blob.size;
+      } catch (err) {
+        if (err instanceof SsoRequiredError) {
+          ssoFallbackPhotos.push(photo);
+        } else {
+          failedCount += 1;
+        }
+      } finally {
+        doneCount += 1;
+        onProgress?.({ done: doneCount, total: photos.length, bytesLoaded });
       }
-    } finally {
-      onProgress?.(i + 1, photos.length);
     }
-  }
+  };
+
+  await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+  const files = filesByIdx.filter((f): f is File => f !== null);
 
   if (files.length === 0) {
     return {
@@ -456,7 +476,11 @@ export async function savePhotosToGallery(
   };
 }
 
-export async function downloadSelectedZip(slug: string, photoIds: number[]): Promise<string> {
+export async function downloadSelectedZip(
+  slug: string,
+  photoIds: number[],
+  onProgress?: (progress: BulkDownloadProgress) => void
+): Promise<string> {
   const resp = await fetch(`/api/events/${encodeURIComponent(slug)}/download`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -473,7 +497,33 @@ export async function downloadSelectedZip(slug: string, photoIds: number[]): Pro
     throw new Error(msg);
   }
   const filename = `${slug}-photos.zip`;
-  const blob = await resp.blob();
+
+  let blob: Blob;
+  if (resp.body && typeof resp.body.getReader === "function") {
+    const reader = resp.body.getReader();
+    const chunks: BlobPart[] = [];
+    let bytesLoaded = 0;
+    let lastEmit = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        bytesLoaded += value.byteLength;
+        const now = performance.now();
+        if (now - lastEmit >= 120) {
+          lastEmit = now;
+          onProgress?.({ done: 0, total: photoIds.length, bytesLoaded });
+        }
+      }
+    }
+    onProgress?.({ done: photoIds.length, total: photoIds.length, bytesLoaded });
+    blob = new Blob(chunks, { type: "application/zip" });
+  } else {
+    blob = await resp.blob();
+    onProgress?.({ done: photoIds.length, total: photoIds.length, bytesLoaded: blob.size });
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

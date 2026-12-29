@@ -58,37 +58,45 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
   return (
     <div className="relative min-h-dvh flex flex-col overflow-x-clip">
       {/* Full-Width Top Navigation Bar with Centered youFinder Logo */}
-      <header className="relative z-20 mx-auto grid w-full max-w-[1400px] grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 sm:px-6 lg:px-8 pt-safe pb-3">
+      <header className="relative z-20 mx-auto grid w-full max-w-[1400px] grid-cols-[44px_1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 sm:px-6 lg:px-8 pt-safe pb-2.5 sm:pb-3">
         {/* Left spacer to keep logo dead-center */}
         <div aria-hidden="true" />
 
         {/* Centered youFinder Brand Pill */}
-        <motion.button
-          type="button"
-          whileHover={{ scale: 1.03, y: -1 }}
-          whileTap={{ scale: 0.97 }}
-          onClick={() => onNavigate("/")}
-          className="inline-flex min-h-[48px] items-center gap-2.5 rounded-2xl border-[2px] border-ink bg-[#FFFDF7] px-3.5 py-1.5 text-left shadow-[3px_3px_0_#18181B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-        >
-          <BrandMark className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 rounded-xl shadow-[2px_2px_0_#18181B]" />
-          <div className="min-w-0 leading-none pr-1">
-            <span className="flex items-baseline font-display text-xl sm:text-[22px] font-black tracking-tight text-ink">
-              <span>you</span>
-              <span className="ml-[1px] rounded-md bg-[#FFE047] px-1.5 py-[1px] text-ink border-[1.25px] border-ink/90 shadow-[1.5px_1.5px_0_#18181B]">
-                Finder
+        <div className="flex justify-center">
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.03, y: -1 }}
+            whileTap={{ scale: 0.97 }}
+            onClick={() => onNavigate("/")}
+            className="inline-flex min-h-[44px] sm:min-h-[48px] items-center gap-2 sm:gap-2.5 rounded-2xl border-[2px] border-ink bg-[#FFFDF7] px-2.5 sm:px-3.5 py-1.5 text-left shadow-[3px_3px_0_#18181B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+          >
+            <BrandMark className="h-8 w-8 sm:h-10 sm:w-10 shrink-0 rounded-xl shadow-[2px_2px_0_#18181B]" />
+            <div className="min-w-0 leading-none pr-0.5 sm:pr-1">
+              <span className="flex items-baseline font-display text-lg sm:text-[22px] font-black tracking-tight text-ink">
+                <span>you</span>
+                <span className="ml-[1px] rounded-md bg-[#FFE047] px-1.5 py-[1px] text-ink border-[1.25px] border-ink/90 shadow-[1.5px_1.5px_0_#18181B]">
+                  Finder
+                </span>
               </span>
-            </span>
-            <span className="mt-1 block text-[10px] sm:text-[11px] font-bold tracking-wide text-muted">
-              BITSoM Campus Snaps
-            </span>
-          </div>
-        </motion.button>
+              <span className="mt-0.5 sm:mt-1 block text-[9.5px] sm:text-[11px] font-bold tracking-wide text-muted">
+                BITSoM Campus Snaps
+              </span>
+            </div>
+          </motion.button>
+        </div>
 
         {/* Right-aligned Admin button */}
         <div className="flex justify-end">
-          <Button variant="soft" size="sm" onClick={() => onNavigate("/admin")}>
-            <Lock className="h-3 w-3" />
-            <span>Admin</span>
+          <Button
+            variant="soft"
+            size="sm"
+            onClick={() => onNavigate("/admin")}
+            className="px-2.5 sm:px-3"
+            aria-label="Open Admin"
+          >
+            <Lock className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+            <span className="hidden sm:inline">Admin</span>
           </Button>
         </div>
       </header>
@@ -110,7 +118,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
       <div className="relative flex-1 flex flex-col overflow-hidden">
         <MotionBackdrop highlights={highlights} />
 
-        <main className="relative z-10 mx-auto flex w-full max-w-[560px] flex-1 flex-col px-4 pt-8 sm:pt-12 pb-8 space-y-6">
+        <main className="relative z-10 mx-auto flex w-full max-w-[560px] flex-1 flex-col px-3.5 sm:px-4 pt-6 sm:pt-10 pb-8 space-y-6">
           {/* High-Visibility Standout Event Selection Card */}
         <motion.section
           initial={{ opacity: 0, y: 12 }}
@@ -256,17 +264,13 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
 
         {/* Open lower canvas window so the giant diagonal end-to-end Polaroid clothesline
             sweeps across in full glory on both mobile and desktop before the footer */}
-        <div aria-hidden="true" className="min-h-[228px] sm:min-h-[248px] flex-1" />
+        <div aria-hidden="true" className="min-h-[140px] sm:min-h-[220px] flex-1" />
 
         {/* Micro Footer Bar */}
-        <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 pb-safe">
-          <span className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-ink bg-butter px-3 py-1 text-[11px] font-bold text-ink shadow-brutal-xs">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            Testing mode · Search selfies logged
-          </span>
-          <span className="rounded-full border-[1.5px] border-ink/80 bg-[#FAF8F3]/95 px-2.5 py-1 text-[11px] font-bold text-ink shadow-brutal-xs">
-            youFinder · BITSoM Mumbai
-          </span>
+        <footer className="flex flex-col items-center gap-3 px-1 pt-1 pb-safe">
+          <p className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-ink bg-surface px-3.5 py-1 font-display text-xs font-extrabold tracking-tight text-ink shadow-brutal-xs">
+            Made by Varun
+          </p>
         </footer>
         </main>
       </div>

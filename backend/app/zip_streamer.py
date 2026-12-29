@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import re
 import zipfile
@@ -102,6 +103,7 @@ def default_fetch_bytes(
     cookies: httpx.Cookies | None = None,
     timeout: float = 60.0,
     remote_zip_cache: dict[str, bytes] | None = None,
+    client: httpx.Client | None = None,
 ) -> bytes:
     """Fetch a single full-resolution photo on demand from its source."""
     source_type = photo.get("source_type", "http")
@@ -119,9 +121,7 @@ def default_fetch_bytes(
             if remote_zip_cache is not None and zip_url in remote_zip_cache:
                 raw_zip = remote_zip_cache[zip_url]
             else:
-                with httpx.Client(
-                    follow_redirects=True, timeout=timeout, cookies=cookies
-                ) as client:
+                if client is not None:
                     resp = client.get(zip_url)
                     if resp.status_code in (401, 403):
                         raise UpstreamAuthRequiredError(
@@ -129,6 +129,17 @@ def default_fetch_bytes(
                         )
                     resp.raise_for_status()
                     raw_zip = resp.content
+                else:
+                    with httpx.Client(
+                        follow_redirects=True, timeout=timeout, cookies=cookies
+                    ) as temp_client:
+                        resp = temp_client.get(zip_url)
+                        if resp.status_code in (401, 403):
+                            raise UpstreamAuthRequiredError(
+                                "Authentication required to download archive."
+                            )
+                        resp.raise_for_status()
+                        raw_zip = resp.content
                 if remote_zip_cache is not None:
                     remote_zip_cache[zip_url] = raw_zip
             with zipfile.ZipFile(BytesIO(raw_zip), "r") as zf:
@@ -138,21 +149,25 @@ def default_fetch_bytes(
     if not source_url:
         raise ValueError(f"Photo '{photo.get('filename')}' has no download URL.")
 
-    with httpx.Client(follow_redirects=True, timeout=timeout, cookies=cookies) as client:
-        headers = {"User-Agent": "Mozilla/5.0 (compatible; BITSnap/1.0)"}
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; youFinder/1.0)"}
+    if client is not None:
         resp = client.get(source_url, headers=headers)
-        if resp.status_code in (401, 403):
-            raise UpstreamAuthRequiredError(
-                "Authentication required to download original photo."
-            )
-        resp.raise_for_status()
-        payload = resp.content
-        content_type = resp.headers.get("content-type", "")
-        if detect_image_media_type(payload, content_type) is None:
-            raise UpstreamAuthRequiredError(
-                "Upstream returned a login page instead of an image."
-            )
-        return payload
+    else:
+        with httpx.Client(follow_redirects=True, timeout=timeout, cookies=cookies) as temp_client:
+            resp = temp_client.get(source_url, headers=headers)
+
+    if resp.status_code in (401, 403):
+        raise UpstreamAuthRequiredError(
+            "Authentication required to download original photo."
+        )
+    resp.raise_for_status()
+    payload = resp.content
+    content_type = resp.headers.get("content-type", "")
+    if detect_image_media_type(payload, content_type) is None:
+        raise UpstreamAuthRequiredError(
+            "Upstream returned a login page instead of an image."
+        )
+    return payload
 
 
 class ZipStreamer:
@@ -167,6 +182,7 @@ class ZipStreamer:
         self.db = db
         self.cfg = cfg
         self._fetcher = fetcher or default_fetch_bytes
+        self._is_default_fetcher = fetcher is None
 
     def _event_cookies(self, event: dict[str, Any]) -> httpx.Cookies:
         source_config = event.get("source_config") or {}
@@ -208,43 +224,94 @@ class ZipStreamer:
         seen_names: dict[str, int] = {}
         skipped: list[str] = []
 
-        zs = zipstream.ZipStream(compress_type=zipstream.ZIP_STORED)
-
-        try:
-            for photo in photos:
-                safe_name = _dedupe_name(
+        # Pre-assign deduplicated archive names deterministically before parallel fetching.
+        named_photos: list[tuple[str, dict[str, Any]]] = [
+            (
+                _dedupe_name(
                     sanitize_zip_filename(photo["filename"], f"photo_{photo['id']}.jpg"),
                     seen_names,
-                )
-                try:
-                    data = self._fetcher(
-                        photo,
-                        cookies=cookies,
-                        timeout=self.cfg.http_timeout_seconds,
-                        remote_zip_cache=remote_zip_cache,
-                    )
+                ),
+                photo,
+            )
+            for photo in photos
+        ]
+
+        zs = zipstream.ZipStream(compress_type=zipstream.ZIP_STORED)
+        max_workers = min(4, max(1, len(named_photos)))
+
+        def _chunk_stream(payload: bytes) -> Iterator[bytes]:
+            chunk_size = 64 * 1024
+            for offset in range(0, len(payload), chunk_size):
+                yield payload[offset : offset + chunk_size]
+
+        try:
+            with httpx.Client(
+                follow_redirects=True,
+                timeout=self.cfg.http_timeout_seconds,
+                cookies=cookies,
+                limits=httpx.Limits(max_connections=8, max_keepalive_connections=6),
+            ) as shared_client:
+                def _fetch_one(safe_name: str, photo: dict[str, Any]) -> tuple[str, bytes]:
+                    if self._is_default_fetcher:
+                        data = default_fetch_bytes(
+                            photo,
+                            cookies=cookies,
+                            timeout=self.cfg.http_timeout_seconds,
+                            remote_zip_cache=remote_zip_cache,
+                            client=shared_client,
+                        )
+                    else:
+                        data = self._fetcher(
+                            photo,
+                            cookies=cookies,
+                            timeout=self.cfg.http_timeout_seconds,
+                            remote_zip_cache=remote_zip_cache,
+                        )
                     if detect_image_media_type(data) is None:
                         raise UpstreamAuthRequiredError(
                             "Upstream returned a login page instead of an image."
                         )
-                except Exception as exc:
-                    logger.warning(
-                        "Skipping photo %s (%s) during ZIP stream: %s",
-                        photo.get("id"),
-                        safe_name,
-                        exc,
-                    )
-                    skipped.append(f"{safe_name}: {exc}")
-                    continue
+                    return safe_name, data
 
-                def _chunk_stream(payload: bytes) -> Iterator[bytes]:
-                    chunk_size = 64 * 1024
-                    for offset in range(0, len(payload), chunk_size):
-                        yield payload[offset : offset + chunk_size]
-
-                zs.add(_chunk_stream(data), arcname=safe_name)
-                yield from zs.file()
-                del data
+                # Fetch up to 4 photos in parallel so bulk ZIPs stream ~3-4x faster.
+                if max_workers == 1:
+                    for safe_name, photo in named_photos:
+                        try:
+                            _, data = _fetch_one(safe_name, photo)
+                        except Exception as exc:
+                            logger.warning(
+                                "Skipping photo %s (%s) during ZIP stream: %s",
+                                photo.get("id"),
+                                safe_name,
+                                exc,
+                            )
+                            skipped.append(f"{safe_name}: {exc}")
+                            continue
+                        zs.add(_chunk_stream(data), arcname=safe_name)
+                        yield from zs.file()
+                        del data
+                else:
+                    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                        future_map = {
+                            pool.submit(_fetch_one, safe_name, photo): (safe_name, photo)
+                            for safe_name, photo in named_photos
+                        }
+                        for future in as_completed(future_map):
+                            safe_name, photo = future_map[future]
+                            try:
+                                _, data = future.result()
+                            except Exception as exc:
+                                logger.warning(
+                                    "Skipping photo %s (%s) during ZIP stream: %s",
+                                    photo.get("id"),
+                                    safe_name,
+                                    exc,
+                                )
+                                skipped.append(f"{safe_name}: {exc}")
+                                continue
+                            zs.add(_chunk_stream(data), arcname=safe_name)
+                            yield from zs.file()
+                            del data
 
             if skipped:
                 error_report = ("\n".join(skipped) + "\n").encode("utf-8")

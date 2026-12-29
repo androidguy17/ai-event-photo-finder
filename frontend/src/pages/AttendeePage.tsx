@@ -30,6 +30,7 @@ import {
   searchBySelfies,
   SsoRequiredError,
   trackEventAction,
+  type BulkDownloadProgress,
   type PhotoMatch,
   type PublicEvent,
   type SearchResponse,
@@ -44,6 +45,24 @@ import { Skeleton } from "../components/ui/skeleton";
 import { cn, formatEventDate, formatMatchPercent } from "../lib/utils";
 
 type ResultFilter = "all" | "best" | "group";
+
+interface BulkProgressState extends BulkDownloadProgress {
+  mode: "gallery" | "zip";
+  startedAt: number;
+}
+
+function formatEta(seconds: number): string {
+  const s = Math.max(1, Math.round(seconds));
+  if (s < 60) return `~${s}s left`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem > 0 ? `~${m}m ${rem}s left` : `~${m}m left`;
+}
+
+function formatLoadedSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface AttendeePageProps {
   slug: string;
@@ -70,8 +89,16 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [savingGallery, setSavingGallery] = useState(false);
-  const [galleryProgress, setGalleryProgress] = useState<{ done: number; total: number } | null>(null);
+  const [bulkProgress, setBulkProgress] = useState<BulkProgressState | null>(null);
+  const [bulkNow, setBulkNow] = useState<number>(() => Date.now());
   const [ssoFallbackUrl, setSsoFallbackUrl] = useState<string>("");
+
+  useEffect(() => {
+    if (!bulkProgress) return;
+    setBulkNow(Date.now());
+    const timer = window.setInterval(() => setBulkNow(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [bulkProgress !== null]);
 
   const selfiesRef = useRef<SelfieItem[]>([]);
   const openPickerRef = useRef<(() => void) | null>(null);
@@ -217,13 +244,14 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
 
   const handleSaveToGallery = async () => {
     const picked = matches.filter((m) => selectedIds.has(m.photo_id));
-    if (picked.length === 0 || savingGallery) return;
+    if (picked.length === 0 || savingGallery || downloadingZip) return;
+    const startedAt = Date.now();
     setSavingGallery(true);
     setSsoFallbackUrl("");
-    setGalleryProgress({ done: 0, total: picked.length });
+    setBulkProgress({ mode: "gallery", done: 0, total: picked.length, bytesLoaded: 0, startedAt });
     try {
-      const res = await savePhotosToGallery(slug, picked, (done, total) => {
-        setGalleryProgress({ done, total });
+      const res = await savePhotosToGallery(slug, picked, (progress) => {
+        setBulkProgress({ mode: "gallery", ...progress, startedAt });
       });
       if (res.cancelled) return;
       if (res.savedCount > 0) {
@@ -244,27 +272,29 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
       }
     } finally {
       setSavingGallery(false);
-      setGalleryProgress(null);
+      setBulkProgress(null);
     }
   };
 
   const handleDownloadZip = async () => {
-    if (selectedIds.size === 0 || downloadingZip) return;
+    if (selectedIds.size === 0 || downloadingZip || savingGallery) return;
+    const startedAt = Date.now();
+    const count = selectedIds.size;
     setDownloadingZip(true);
     setError("");
-    const count = selectedIds.size;
-    const toastId = toast.loading(`Packing ${count} photo${count === 1 ? "" : "s"} into ZIP...`);
+    setBulkProgress({ mode: "zip", done: 0, total: count, bytesLoaded: 0, startedAt });
     try {
-      await downloadSelectedZip(slug, Array.from(selectedIds));
-      toast.success(`Downloaded ${count} photo${count === 1 ? "" : "s"} as ZIP.`, {
-        id: toastId,
+      await downloadSelectedZip(slug, Array.from(selectedIds), (progress) => {
+        setBulkProgress({ mode: "zip", ...progress, startedAt });
       });
+      toast.success(`Downloaded ${count} photo${count === 1 ? "" : "s"} as ZIP.`);
     } catch (err: any) {
       const msg = err.message || "Could not build ZIP download.";
       setError(msg);
-      toast.error(msg, { id: toastId });
+      toast.error(msg);
     } finally {
       setDownloadingZip(false);
+      setBulkProgress(null);
     }
   };
 
@@ -527,7 +557,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
             )}
 
             {/* Single concise beta notice */}
-            <div
+            {/* <div
               role="note"
               className="flex items-start gap-2 rounded-xl border-[1.25px] border-ink bg-paper px-3 py-2 text-[11px] font-medium leading-relaxed text-muted"
             >
@@ -536,7 +566,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
                 <strong className="text-ink">Beta notice:</strong> Search selfies are temporarily
                 logged by the organizer to verify match accuracy.
               </span>
-            </div>
+            </div> */}
             </div>
           </section>
         </div>
@@ -812,11 +842,81 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
         )}
       </main>
 
-      {/* 2-Button Sticky Bottom Action Bar: Save to Gallery (No ZIP) + Download ZIP */}
+      {/* 2-Button Sticky Bottom Action Bar: Save to Gallery (No ZIP) + Download ZIP + Live ETA Progress */}
       {matches.length > 0 && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t-[1.5px] border-ink bg-paper/95 backdrop-blur-sm pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t-[2px] border-ink bg-paper/95 backdrop-blur-sm pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto flex max-w-[520px] lg:max-w-4xl items-center justify-between gap-2.5 px-4 pt-3">
-            {selectedIds.size > 0 ? (
+            {bulkProgress ? (
+              (() => {
+                const elapsedSec = Math.max(0.5, (bulkNow - bulkProgress.startedAt) / 1000);
+                let percent = 0;
+                let etaText = "";
+                let statusLabel = "";
+
+                if (bulkProgress.mode === "gallery") {
+                  percent = bulkProgress.total > 0
+                    ? Math.round((bulkProgress.done / bulkProgress.total) * 100)
+                    : 0;
+                  statusLabel = `Saving ${bulkProgress.done}/${bulkProgress.total} photo${bulkProgress.total === 1 ? "" : "s"}`;
+                  if (bulkProgress.done > 0 && bulkProgress.done < bulkProgress.total) {
+                    const secPerPhoto = elapsedSec / bulkProgress.done;
+                    etaText = formatEta((bulkProgress.total - bulkProgress.done) * secPerPhoto);
+                  } else if (bulkProgress.done === 0) {
+                    etaText = formatEta(Math.max(2, bulkProgress.total * 2.2 - elapsedSec));
+                  } else {
+                    etaText = "Finishing...";
+                  }
+                } else {
+                  const estTotalBytes = Math.max(
+                    bulkProgress.bytesLoaded * 1.15,
+                    bulkProgress.total * 9 * 1024 * 1024
+                  );
+                  if (bulkProgress.bytesLoaded > 0) {
+                    percent = Math.min(95, Math.max(6, Math.round((bulkProgress.bytesLoaded / estTotalBytes) * 100)));
+                    const bytesPerSec = bulkProgress.bytesLoaded / elapsedSec;
+                    const remSec = Math.max(1, (estTotalBytes - bulkProgress.bytesLoaded) / Math.max(bytesPerSec, 1));
+                    etaText = formatEta(remSec);
+                  } else {
+                    percent = 0;
+                    etaText = formatEta(Math.max(2, bulkProgress.total * 2 - elapsedSec));
+                  }
+                  statusLabel = `Packing ${bulkProgress.total} photo${bulkProgress.total === 1 ? "" : "s"} into ZIP`;
+                }
+
+                return (
+                  <div className="w-full rounded-2xl border-[2px] border-ink bg-surface px-3.5 py-2.5 shadow-[3px_3px_0_#18181B] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-ink" />
+                        <span className="truncate text-xs sm:text-sm font-extrabold text-ink">
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {bulkProgress.bytesLoaded > 0 && (
+                          <span className="font-mono text-[11px] font-bold text-muted tabular-nums">
+                            {formatLoadedSize(bulkProgress.bytesLoaded)}
+                          </span>
+                        )}
+                        <span className="rounded-full border-[1.5px] border-ink bg-[#FFE047] px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-ink tabular-nums">
+                          {etaText}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full border-[1.5px] border-ink bg-paper">
+                      {percent > 0 ? (
+                        <div
+                          className="h-full bg-[#2563EB] transition-all duration-300"
+                          style={{ width: `${percent}%` }}
+                        />
+                      ) : (
+                        <div className="h-full w-full brutal-stripes" />
+                      )}
+                    </div>
+                  </div>
+                );
+              })()
+            ) : selectedIds.size > 0 ? (
               <div className="flex w-full items-center gap-2">
                 <Button
                   type="button"
@@ -825,23 +925,10 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
                   disabled={savingGallery || downloadingZip}
                   className="flex-1 px-3 text-sm"
                 >
-                  {savingGallery ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-                      <span className="truncate">
-                        {galleryProgress
-                          ? `Saving ${galleryProgress.done}/${galleryProgress.total}...`
-                          : "Preparing..."}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Images className="h-4 w-4 shrink-0" />
-                      <span className="truncate">
-                        Save to Gallery ({selectedIds.size})
-                      </span>
-                    </>
-                  )}
+                  <Images className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
+                    Save to Gallery ({selectedIds.size})
+                  </span>
                 </Button>
 
                 <Button
@@ -852,11 +939,7 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
                   disabled={downloadingZip || savingGallery}
                   className="shrink-0 px-4 text-sm"
                 >
-                  {downloadingZip ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )}
+                  <Download className="h-4 w-4" />
                   <span>ZIP</span>
                 </Button>
               </div>

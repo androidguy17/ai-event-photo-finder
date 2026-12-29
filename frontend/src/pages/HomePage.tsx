@@ -8,9 +8,7 @@ import {
   type PublicEvent,
 } from "../api";
 import { BrandMark } from "../components/BrandMark";
-import { ClipoJiffyPills } from "../components/ClipoJiffyPills";
 import { MotionBackdrop } from "../components/MotionBackdrop";
-import { PolaroidWireShowcase } from "../components/PolaroidWireShowcase";
 import { SnapPipelineHero } from "../components/SnapPipelineHero";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -27,7 +25,7 @@ const TOP_CONVEYOR = [
   "1,500+ SNAPS",
   "FOUND IN A JIFFY",
   "BITSOM CAMPUS",
-  "REAL FULL-RES",
+  "FULL-RES DOWNLOADS",
 ];
 
 const BOTTOM_CONVEYOR = [
@@ -48,9 +46,8 @@ function fallbackEmoji(title: string, idx: number): string {
   return ["📸", "🎉", "✨", "🔥"][idx % 4];
 }
 
-/** Tiny inline Polaroid icon used inside the dual yellow + pink Clipo conveyor bands. */
 const MiniPolaroidGlyph: React.FC<{ accent: string }> = ({ accent }) => (
-  <span className="inline-flex h-5 w-5 shrink-0 flex-col rounded-[2px] border border-ink bg-white p-[1.5px] pb-[3px] shadow-[1px_1px_0_rgba(24,24,27,0.25)]">
+  <span className="inline-flex h-4 w-4 shrink-0 flex-col rounded-[2px] border border-ink bg-white p-[1.5px] pb-[2.5px]">
     <span style={{ backgroundColor: accent }} className="block h-full w-full rounded-[1px]" />
   </span>
 );
@@ -88,12 +85,10 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
       <main className="relative z-10 mx-auto w-full max-w-[540px] flex-1 px-4 pt-safe pb-12 space-y-4">
         {/* Top Bar */}
         <header className="flex items-center justify-between gap-2 pt-1">
-          <motion.button
+          <button
             type="button"
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.97 }}
             onClick={() => onNavigate("/")}
-            className="inline-flex min-h-[44px] items-center gap-2.5 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+            className="inline-flex min-h-[44px] items-center gap-2.5 text-left rounded-xl transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
           >
             <BrandMark className="h-10 w-10 shrink-0 rounded-xl shadow-brutal-sm" />
             <div className="min-w-0 leading-tight">
@@ -104,7 +99,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                 BITSoM Campus Snaps
               </span>
             </div>
-          </motion.button>
+          </button>
 
           <Button variant="soft" size="sm" onClick={() => onNavigate("/admin")}>
             <Lock className="h-3 w-3" />
@@ -112,7 +107,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           </Button>
         </header>
 
-        {/* Approved Top Hero: 35mm Film-Reel + 3-Bot Squad + Dark Face-Lock Box */}
+        {/* Polished Top Hero: 35mm Film-Reel + 3-Bot Squad + Dark Face-Lock Box */}
         <SnapPipelineHero
           highlights={highlights}
           totalPhotos={totalPhotos}
@@ -123,36 +118,34 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           }
         />
 
-        {/* Clipo-Style Stacked Dual Conveyor Ribbon (Sunshine Yellow + Punchy Pink!) */}
+        {/* Calm, Slower Dual Clipo Ticker Ribbon (Yellow + Soft Pink) */}
         <div
           aria-hidden="true"
           className="marquee-wrap -mx-4 overflow-hidden border-y-[1.5px] border-ink shadow-brutal-xs"
         >
-          {/* Track 1: Sunshine Yellow scrolling left */}
-          <div className="bg-[#FDE047] py-1.5 overflow-hidden">
+          <div className="bg-[#FDE047] py-1 overflow-hidden">
             <div
-              className="animate-marquee gap-4 px-3 font-display text-[11px] font-bold tracking-wider text-ink items-center"
-              style={{ animationDuration: "20s" }}
+              className="animate-marquee gap-4 px-3 font-display text-[10.5px] font-bold tracking-wider text-ink items-center"
+              style={{ animationDuration: "34s" }}
             >
               {topLoop.map((phrase, idx) => (
                 <span key={`t-${idx}`} className="inline-flex items-center gap-2.5 whitespace-nowrap">
                   <MiniPolaroidGlyph accent={["#F472B6", "#3B82F6", "#34D399", "#F57E10"][idx % 4]} />
                   <span>{phrase}</span>
-                  <span className="opacity-60">→</span>
+                  <span className="opacity-50">→</span>
                 </span>
               ))}
             </div>
           </div>
 
-          {/* Track 2: Punchy Clipo Pink scrolling right */}
-          <div className="border-t-[1.5px] border-ink bg-[#F9A8D4] py-1.5 overflow-hidden">
+          <div className="border-t-[1.5px] border-ink bg-[#F9A8D4] py-1 overflow-hidden">
             <div
-              className="animate-marquee-reverse gap-4 px-3 font-display text-[11px] font-bold tracking-wider text-ink items-center"
-              style={{ animationDuration: "22s" }}
+              className="animate-marquee-reverse gap-4 px-3 font-display text-[10.5px] font-bold tracking-wider text-ink items-center"
+              style={{ animationDuration: "38s" }}
             >
               {bottomLoop.map((phrase, idx) => (
                 <span key={`b-${idx}`} className="inline-flex items-center gap-2.5 whitespace-nowrap">
-                  <span className="opacity-60">←</span>
+                  <span className="opacity-50">←</span>
                   <span>{phrase}</span>
                   <MiniPolaroidGlyph accent={["#FDE047", "#A7F3D0", "#93C5FD", "#FFFFFF"][idx % 4]} />
                 </span>
@@ -161,11 +154,11 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
           </div>
         </div>
 
-        {/* Vibrant Campus Events Bento Card */}
+        {/* Focused Campus Events Bento Card */}
         <motion.section
-          initial={{ opacity: 0, y: 12 }}
+          initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.28, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
           className="brutal-card p-4 sm:p-5 space-y-3.5"
         >
           <div className="flex items-center justify-between gap-2">
@@ -211,21 +204,11 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                 const tileColor = TILE_PALETTES[idx % TILE_PALETTES.length];
                 const displayEmoji = ev.emoji || fallbackEmoji(ev.title, idx);
                 return (
-                  <motion.button
+                  <button
                     key={ev.slug}
                     type="button"
-                    initial={{ opacity: 0, y: 14, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{
-                      type: "spring",
-                      stiffness: 340,
-                      damping: 26,
-                      delay: Math.min(idx * 0.06, 0.3),
-                    }}
-                    whileHover={{ y: -2 }}
-                    whileTap={{ scale: 0.99 }}
                     onClick={() => onNavigate(`/e/${encodeURIComponent(ev.slug)}`)}
-                    className="group flex w-full items-center gap-3 rounded-2xl border-[1.5px] border-ink bg-paper p-3 text-left shadow-brutal-sm transition-colors duration-150 hover:bg-surface hover:shadow-brutal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+                    className="group flex w-full items-center gap-3 rounded-2xl border-[1.5px] border-ink bg-paper p-3 text-left shadow-brutal-sm transition-[transform,box-shadow,background-color] duration-150 hover:-translate-y-0.5 hover:bg-surface hover:shadow-brutal active:translate-x-[2px] active:translate-y-[2px] active:shadow-brutal-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
                   >
                     {ev.cover_url ? (
                       <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border-[1.5px] border-ink bg-surface shadow-brutal-xs transition-transform duration-150 group-hover:rotate-0 -rotate-2">
@@ -267,18 +250,12 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-[1.5px] border-ink bg-butter shadow-brutal-xs transition-transform duration-150 group-hover:translate-x-0.5 group-hover:bg-butter-hover">
                       <ArrowRight className="h-4 w-4 text-ink" />
                     </span>
-                  </motion.button>
+                  </button>
                 );
               })}
             </div>
           )}
         </motion.section>
-
-        {/* Full-Bleed 2-Wire Hanging Polaroids Clothesline + Eyed Sticker Cursors */}
-        <PolaroidWireShowcase highlights={highlights} onNavigate={onNavigate} />
-
-        {/* Clipo 01 / 02 / 03 Animated Pill Micro-Stages ("Yours in a jiffy") */}
-        <ClipoJiffyPills totalPhotos={totalPhotos} />
 
         {/* Micro Footer Bar */}
         <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 pb-safe">

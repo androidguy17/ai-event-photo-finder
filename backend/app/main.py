@@ -51,6 +51,7 @@ from app.config import (
 )
 from app.database import Database
 from app.face_engine import FaceEngine
+from app.gcs_sync import GcsDatabaseSync
 from app.indexer import PhotoIndexer, ProgressBroker
 from app.ingestion.onedrive_graph import (
     build_msal_auth_url,
@@ -86,8 +87,12 @@ def create_app(
     cfg: Settings | None = None,
     face_engine: FaceEngine | None = None,
     zip_streamer: ZipStreamer | None = None,
+    gcs_sync: GcsDatabaseSync | None = None,
 ) -> FastAPI:
     app_cfg = cfg or default_settings
+    db_sync = gcs_sync or GcsDatabaseSync(app_cfg.gcs_db_uri, app_cfg.db_path)
+    if db_sync.enabled:
+        db_sync.download_if_exists()
     db = Database(app_cfg.db_path, app_cfg.session_secret)
     engine = face_engine or FaceEngine(app_cfg)
     broker = ProgressBroker()
@@ -95,6 +100,10 @@ def create_app(
     matcher = SelfieMatcher(db, engine)
     streamer = zip_streamer or ZipStreamer(db, app_cfg)
     browser_mgr = PlaywrightBrowserManager(app_cfg)
+
+    async def _sync_db_to_gcs() -> None:
+        if db_sync.enabled:
+            await asyncio.to_thread(db_sync.upload_snapshot)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -105,6 +114,7 @@ def create_app(
                 logger.warning("Preloading face engine failed (will retry lazily): %s", exc)
         yield
         await browser_mgr.close()
+        await _sync_db_to_gcs()
 
     app = FastAPI(
         title=app_cfg.app_name,
@@ -113,6 +123,7 @@ def create_app(
     )
     app.state.settings = app_cfg
     app.state.db = db
+    app.state.gcs_sync = db_sync
     app.state.face_engine = engine
     app.state.indexer = indexer
     app.state.matcher = matcher
@@ -137,6 +148,7 @@ def create_app(
             "status": "ok",
             "app": app_cfg.app_name,
             "search_only_mode": app_cfg.search_only_mode,
+            "gcs_sync_enabled": db_sync.enabled,
             "face_engine": engine.get_status(),
             "msal": get_msal_status(app_cfg),
         }
@@ -165,6 +177,7 @@ def create_app(
         return {
             "authenticated": is_admin_authenticated(request, app_cfg),
             "search_only_mode": app_cfg.search_only_mode,
+            "gcs_sync_enabled": db_sync.enabled,
             "msal": get_msal_status(app_cfg),
             "face_engine": engine.get_status(),
             "browser": browser_mgr.status(),
@@ -322,6 +335,7 @@ def create_app(
                 source_config=body.source_config,
                 min_confidence=body.min_confidence,
             )
+            await _sync_db_to_gcs()
             return event
         except sqlite3.IntegrityError as exc:
             raise HTTPException(
@@ -334,6 +348,7 @@ def create_app(
         updated = db.update_event(event_id, body.model_dump(exclude_none=True))
         if updated is None:
             raise HTTPException(status_code=404, detail="Event not found.")
+        await _sync_db_to_gcs()
         return updated
 
     @app.delete("/api/admin/events/{event_id}", dependencies=[Depends(require_admin)])
@@ -341,6 +356,7 @@ def create_app(
         deleted = db.delete_event(event_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="Event not found.")
+        await _sync_db_to_gcs()
         return {"deleted": True, "id": event_id}
 
     @app.post("/api/admin/events/{event_id}/clear-index", dependencies=[Depends(require_admin)])
@@ -349,6 +365,7 @@ def create_app(
         if event is None:
             raise HTTPException(status_code=404, detail="Event not found.")
         db.clear_event_index(event_id)
+        await _sync_db_to_gcs()
         return {"cleared": True, "event_id": event_id}
 
     @app.get("/api/admin/events/{event_id}/photos", dependencies=[Depends(require_admin)])
@@ -429,6 +446,7 @@ def create_app(
                 slug_override=slug_override.strip() if slug_override and slug_override.strip() else None,
                 replace_existing=replace_existing,
             )
+            await _sync_db_to_gcs()
             return {"event": imported}
         except BundleSlugConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -607,12 +625,14 @@ def create_app(
             provider="microsoft",
             account_hint=body.account_hint,
         )
+        await _sync_db_to_gcs()
         return {"session": session}
 
     @app.delete("/api/admin/sessions/{session_id}", dependencies=[Depends(require_admin)])
     async def admin_delete_session(session_id: int) -> dict[str, Any]:
         if not db.delete_browser_session(session_id):
             raise HTTPException(status_code=404, detail="Session not found.")
+        await _sync_db_to_gcs()
         return {"deleted": True, "id": session_id}
 
     @app.get("/api/admin/browser/status", dependencies=[Depends(require_admin)])
@@ -667,6 +687,7 @@ def create_app(
                 account_hint=body.account_hint,
             )
             await browser_mgr.close()
+            await _sync_db_to_gcs()
             return {"session": session}
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

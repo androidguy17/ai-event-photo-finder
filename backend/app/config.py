@@ -107,6 +107,7 @@ class Settings:
     search_only_mode: bool = field(
         default_factory=lambda: _parse_bool(os.getenv("SEARCH_ONLY_MODE"), default=False)
     )
+    gcs_db_uri: str = field(default_factory=lambda: os.getenv("GCS_DB_URI", "").strip())
     http_timeout_seconds: float = field(
         default_factory=lambda: float(os.getenv("HTTP_TIMEOUT_SECONDS", "60"))
     )

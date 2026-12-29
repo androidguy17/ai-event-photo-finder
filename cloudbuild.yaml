@@ -1,51 +1,37 @@
-# Google Cloud Build -> Cloud Run deployment pipeline
+# Google Cloud Build pipeline: builds and pushes a lightweight search-only
+# FrameFind image to Artifact Registry (deployed by deploy_cloud_run.sh).
 steps:
   - name: "gcr.io/cloud-builders/docker"
     args:
       [
         "build",
         "-t",
-        "gcr.io/$PROJECT_ID/ai-event-photo-finder:$COMMIT_SHA",
+        "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/app:${_TAG}",
         "--build-arg",
         "USE_GPU=${_USE_GPU}",
+        "--build-arg",
+        "INSTALL_PLAYWRIGHT=${_INSTALL_PLAYWRIGHT}",
         ".",
       ]
 
   - name: "gcr.io/cloud-builders/docker"
-    args: ["push", "gcr.io/$PROJECT_ID/ai-event-photo-finder:$COMMIT_SHA"]
-
-  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
-    entrypoint: gcloud
     args:
       [
-        "run",
-        "deploy",
-        "${_SERVICE_NAME}",
-        "--image",
-        "gcr.io/$PROJECT_ID/ai-event-photo-finder:$COMMIT_SHA",
-        "--region",
-        "${_REGION}",
-        "--platform",
-        "managed",
-        "--allow-unauthenticated",
-        "--memory",
-        "4Gi",
-        "--cpu",
-        "2",
-        "--timeout",
-        "900",
-        "--port",
-        "7860",
-        "--set-env-vars",
-        "COOKIE_SECURE=true,FACE_ENGINE_PRELOAD=false",
-        "--set-secrets",
-        "ADMIN_PASSWORD=epf-admin-password:latest,SESSION_SECRET=epf-session-secret:latest",
+        "push",
+        "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/app:${_TAG}",
       ]
 
 substitutions:
-  _SERVICE_NAME: ai-event-photo-finder
-  _REGION: asia-south1
+  _REGION: us-central1
+  _REPO: framefind
+  _TAG: latest
   _USE_GPU: "false"
+  _INSTALL_PLAYWRIGHT: "false"
 
 images:
-  - "gcr.io/$PROJECT_ID/ai-event-photo-finder:$COMMIT_SHA"
+  - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/app:${_TAG}"
+
+timeout: "1800s"
+
+options:
+  logging: CLOUD_LOGGING_ONLY

@@ -358,11 +358,14 @@ async def _attempt_playwright_silent_renew_async(
         pw = await async_playwright().start()
         browser = await pw.chromium.launch(
             headless=True,
+            timeout=30000,
             args=[
                 "--no-sandbox",
                 "--disable-setuid-sandbox",
                 "--disable-dev-shm-usage",
                 "--disable-gpu",
+                "--disable-extensions",
+                "--disable-background-networking",
             ],
         )
         context = await browser.new_context(

@@ -306,3 +306,89 @@ def test_global_admin_analytics_overview(tmp_path: Path):
         assert body["total_downloads"] == 1
         assert body["most_clicked_album"]["slug"] == "open-mic"
         assert body["most_clicked_album"]["visits"] == 2
+
+
+def test_zip_streamer_redeems_sharepoint_folder_link_on_404_and_caches(tmp_path: Path, monkeypatch):
+    cfg = Settings(
+        data_dir=tmp_path / "sp_redeem_data",
+        frontend_dist=tmp_path / "no_dist",
+        admin_password="pw",
+        session_secret="sec",
+    )
+    db = Database(cfg.db_path, cfg.session_secret)
+    ev = db.create_event(
+        slug="open-mic",
+        title="Open Mic",
+        ingestion_mode="playwright_sso",
+        source_config={
+            "folder_url": (
+                "https://bitsom-my.sharepoint.com/shared?"
+                "listurl=https%3A%2F%2Fbitsom%2Dmy%2Esharepoint%2Ecom%2Fpersonal%2Fphotography%5Fclub%5Fbitsom%5Fedu%5Fin%2FDocuments"
+                "&id=%2Fpersonal%2Fphotography%5Fclub%5Fbitsom%5Fedu%5Fin%2FDocuments%2FAperture%2F15%2DDec%2D2026"
+                "&shareLink=1&ga=1&share=cgTEST"
+            )
+        },
+    )
+    jpeg = make_jpeg_bytes((20, 90, 200))
+    photo = {
+        "id": 3683,
+        "filename": "IMG_5671.jpeg",
+        "source_type": "http",
+        "source_url": (
+            "https://bitsom-my.sharepoint.com/personal/photography_club_bitsom_edu_in/"
+            "_api/web/GetFileByServerRelativePath(decodedurl='/personal/photography_club_bitsom_edu_in/"
+            "Documents/Aperture/15-Dec-2026/IMG_5671.jpeg')/$value"
+        ),
+    }
+
+    calls = {"redeem": 0, "photo": 0}
+    real_client = httpx.Client
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        cookie_hdr = request.headers.get("cookie", "")
+        if "onedrive.aspx" in url and "share=cgTEST" in url:
+            calls["redeem"] += 1
+            return httpx.Response(
+                200,
+                text="<html>OneDrive</html>",
+                headers={"Set-Cookie": "FedAuth=scoped_ok; Path=/; Secure"},
+                request=request,
+            )
+        if "GetFileByServerRelativePath" in url:
+            calls["photo"] += 1
+            if "FedAuth=scoped_ok" in cookie_hdr:
+                return httpx.Response(
+                    200,
+                    content=jpeg,
+                    headers={"Content-Type": "application/octet-stream"},
+                    request=request,
+                )
+            return httpx.Response(
+                404,
+                text="<m:error><m:code>-2130575338</m:code></m:error>",
+                headers={"Content-Type": "application/xml"},
+                request=request,
+            )
+        return httpx.Response(404, request=request)
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda *args, **kwargs: real_client(*args, transport=transport, **kwargs),
+    )
+
+    streamer = ZipStreamer(db, cfg)
+    data1, media1 = streamer.fetch_single_photo(event=ev, photo=photo)
+    assert media1 == "image/jpeg"
+    assert data1 == jpeg
+    assert calls["redeem"] == 1
+    assert calls["photo"] == 2  # 1st attempt got 404, 2nd succeeded with redeemed cookie
+
+    # Second fetch reuses the cached folder-scoped cookie with zero extra redemption
+    data2, media2 = streamer.fetch_single_photo(event=ev, photo=photo)
+    assert media2 == "image/jpeg"
+    assert data2 == jpeg
+    assert calls["redeem"] == 1
+    assert calls["photo"] == 3

@@ -5,19 +5,69 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import re
+import threading
+import time
 import zipfile
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any, Callable, Iterator
+from urllib.parse import urlparse
 
 import httpx
 import zipstream
 
 from app.config import Settings, settings
 from app.database import Database
-from app.session_renewer import SessionRenewer
+from app.session_renewer import (
+    SessionRenewer,
+    _BROWSER_USER_AGENT,
+    _normalize_sharepoint_probe_url,
+    infer_sharepoint_origin,
+)
 
 logger = logging.getLogger(__name__)
+
+_SHARE_COOKIE_TTL_SECONDS = 900.0  # 15 minutes in-memory cache per SharePoint folder
+
+
+def _is_sharepoint_url(url: str) -> bool:
+    if not url:
+        return False
+    host = (urlparse(url).netloc or "").lower()
+    return "sharepoint.com" in host or "1drv.ms" in host
+
+
+def _snapshot_cookies(jar: httpx.Cookies) -> list[dict[str, Any]]:
+    snap: list[dict[str, Any]] = []
+    for hc in jar.jar:
+        if hc.name and hc.value is not None:
+            snap.append(
+                {
+                    "name": str(hc.name),
+                    "value": str(hc.value),
+                    "domain": str(hc.domain or ""),
+                    "path": str(hc.path or "/"),
+                }
+            )
+    return snap
+
+
+def _jar_from_snapshot(snap: list[dict[str, Any]]) -> httpx.Cookies:
+    jar = httpx.Cookies()
+    for c in snap:
+        jar.set(c["name"], c["value"], domain=c.get("domain", ""), path=c.get("path", "/"))
+    return jar
+
+
+def _merge_cookies_into_jar(target: httpx.Cookies, extra: httpx.Cookies) -> None:
+    for hc in extra.jar:
+        if hc.name and hc.value is not None:
+            target.set(
+                str(hc.name),
+                str(hc.value),
+                domain=str(hc.domain or ""),
+                path=str(hc.path or "/"),
+            )
 
 
 class UpstreamAuthRequiredError(RuntimeError):
@@ -150,16 +200,21 @@ def default_fetch_bytes(
     if not source_url:
         raise ValueError(f"Photo '{photo.get('filename')}' has no download URL.")
 
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; youFinder/1.0)"}
+    headers = {"User-Agent": _BROWSER_USER_AGENT}
     if client is not None:
         resp = client.get(source_url, headers=headers)
     else:
         with httpx.Client(follow_redirects=True, timeout=timeout, cookies=cookies) as temp_client:
             resp = temp_client.get(source_url, headers=headers)
 
-    if resp.status_code in (401, 403):
+    # SharePoint Online frequently hides unauthorized / unredeemed shared-folder files
+    # behind HTTP 404 (-2130575338, "The file ... does not exist") until the folder's
+    # sharing link (&share=...) has been redeemed into a folder-scoped FedAuth cookie.
+    if resp.status_code in (401, 403) or (
+        resp.status_code == 404 and _is_sharepoint_url(source_url)
+    ):
         raise UpstreamAuthRequiredError(
-            "Authentication required to download original photo."
+            "Authentication or SharePoint folder redemption required to download original photo."
         )
     resp.raise_for_status()
     payload = resp.content
@@ -186,6 +241,79 @@ class ZipStreamer:
         self._fetcher = fetcher or default_fetch_bytes
         self._is_default_fetcher = fetcher is None
         self._renewer = session_renewer
+        self._share_cache_lock = threading.Lock()
+        self._share_cookie_cache: dict[str, tuple[list[dict[str, Any]], float]] = {}
+
+    def _normalized_folder_url(self, event: dict[str, Any]) -> str:
+        folder_url = str((event.get("source_config") or {}).get("folder_url") or "").strip()
+        if not _is_sharepoint_url(folder_url):
+            return ""
+        origin = infer_sharepoint_origin(None, folder_url)
+        return _normalize_sharepoint_probe_url(origin, folder_url)
+
+    def _get_cached_share_cookies(self, norm_folder_url: str) -> httpx.Cookies | None:
+        if not norm_folder_url:
+            return None
+        with self._share_cache_lock:
+            entry = self._share_cookie_cache.get(norm_folder_url)
+            if not entry:
+                return None
+            snap, expires_at = entry
+            if time.monotonic() >= expires_at:
+                self._share_cookie_cache.pop(norm_folder_url, None)
+                return None
+            return _jar_from_snapshot(snap)
+
+    def _set_cached_share_cookies(self, norm_folder_url: str, jar: httpx.Cookies) -> None:
+        if not norm_folder_url:
+            return
+        snap = _snapshot_cookies(jar)
+        if not snap:
+            return
+        with self._share_cache_lock:
+            self._share_cookie_cache[norm_folder_url] = (
+                snap,
+                time.monotonic() + _SHARE_COOKIE_TTL_SECONDS,
+            )
+
+    def _evict_cached_share_cookies(self, norm_folder_url: str) -> None:
+        if not norm_folder_url:
+            return
+        with self._share_cache_lock:
+            self._share_cookie_cache.pop(norm_folder_url, None)
+
+    def _redeem_sharepoint_folder(
+        self,
+        norm_folder_url: str,
+        *,
+        base_cookies: httpx.Cookies | None = None,
+    ) -> httpx.Cookies | None:
+        """Visit a normalized SharePoint sharing URL to obtain a folder-scoped FedAuth cookie."""
+        if not norm_folder_url:
+            return None
+        seed_jar = httpx.Cookies()
+        if base_cookies is not None:
+            _merge_cookies_into_jar(seed_jar, base_cookies)
+        try:
+            with httpx.Client(
+                follow_redirects=True,
+                timeout=min(float(self.cfg.http_timeout_seconds), 25.0),
+                cookies=seed_jar,
+                headers={"User-Agent": _BROWSER_USER_AGENT},
+            ) as client:
+                resp = client.get(norm_folder_url)
+                final_url = str(resp.url).lower()
+                if "login.microsoftonline.com" in final_url or "login.live.com" in final_url:
+                    return None
+                if resp.status_code != 200:
+                    return None
+                snap = _snapshot_cookies(client.cookies)
+                if not any(c["name"].lower() == "fedauth" for c in snap):
+                    return None
+                return _jar_from_snapshot(snap)
+        except Exception as exc:
+            logger.debug("SharePoint folder link redemption failed for %s: %s", norm_folder_url, exc)
+            return None
 
     def _resolve_session_id(self, event: dict[str, Any]) -> int | None:
         source_config = event.get("source_config") or {}
@@ -247,13 +375,52 @@ class ZipStreamer:
         event: dict[str, Any],
         photo: dict[str, Any],
     ) -> tuple[bytes, str]:
-        """Fetch one validated full-resolution image, auto-renewing or bootstrapping M365 sessions."""
+        """Fetch one validated full-resolution image, redeeming SharePoint links and renewing M365 sessions."""
+        norm_folder = self._normalized_folder_url(event) if self._is_default_fetcher else ""
+        cached_jar = self._get_cached_share_cookies(norm_folder) if norm_folder else None
         cookies, session_id = self._event_cookies(event)
+
+        if cached_jar is not None:
+            try:
+                return self._fetch_single_once(
+                    photo=photo, cookies=cached_jar, session_id=None
+                )
+            except UpstreamAuthRequiredError:
+                self._evict_cached_share_cookies(norm_folder)
+
         try:
             return self._fetch_single_once(
                 photo=photo, cookies=cookies, session_id=session_id
             )
         except UpstreamAuthRequiredError:
+            # Step 1: Fast pure-HTTP SharePoint share-link redemption.
+            # Try a clean cookie jar first so a stale or other-owner FedAuth cannot block redemption,
+            # then try with the saved M365 session cookies for org-only shared folders.
+            if self._is_default_fetcher and norm_folder:
+                clean_redeemed = self._redeem_sharepoint_folder(norm_folder, base_cookies=None)
+                if clean_redeemed is not None:
+                    try:
+                        result = self._fetch_single_once(
+                            photo=photo, cookies=clean_redeemed, session_id=None
+                        )
+                        self._set_cached_share_cookies(norm_folder, clean_redeemed)
+                        return result
+                    except UpstreamAuthRequiredError:
+                        pass
+
+                if session_id and len(cookies.jar) > 0:
+                    auth_redeemed = self._redeem_sharepoint_folder(norm_folder, base_cookies=cookies)
+                    if auth_redeemed is not None:
+                        try:
+                            result = self._fetch_single_once(
+                                photo=photo, cookies=auth_redeemed, session_id=session_id
+                            )
+                            self._set_cached_share_cookies(norm_folder, auth_redeemed)
+                            return result
+                        except UpstreamAuthRequiredError:
+                            pass
+
+            # Step 2: Renew or bootstrap M365 session (for org-only folders whose session expired).
             if not self._renewer:
                 raise
             probe_url = str((event.get("source_config") or {}).get("folder_url") or "")
@@ -275,19 +442,41 @@ class ZipStreamer:
             if not renewed.get("valid"):
                 raise
             fresh_cookies, resolved_sid = self._event_cookies(event)
+            if self._is_default_fetcher and norm_folder:
+                post_renew_redeemed = self._redeem_sharepoint_folder(
+                    norm_folder, base_cookies=fresh_cookies
+                )
+                if post_renew_redeemed is not None:
+                    fresh_cookies = post_renew_redeemed
+                    self._set_cached_share_cookies(norm_folder, post_renew_redeemed)
             return self._fetch_single_once(
                 photo=photo, cookies=fresh_cookies, session_id=resolved_sid or session_id
             )
 
-    def stream_photos_zip(
+    def _prepare_zip_cookies(
         self,
-        *,
         event: dict[str, Any],
-        photos: list[dict[str, Any]],
-    ) -> Iterator[bytes]:
+    ) -> tuple[httpx.Cookies, int | None, bool]:
+        """Resolve best cookie jar for streaming a ZIP. Returns (cookies, session_id, is_anonymous_share)."""
         cookies, session_id = self._event_cookies(event)
-        # Proactively check/renew expired M365 session (or bootstrap if creds configured)
-        if self._renewer and photos:
+        norm_folder = self._normalized_folder_url(event) if self._is_default_fetcher else ""
+
+        if norm_folder:
+            cached = self._get_cached_share_cookies(norm_folder)
+            if cached is not None:
+                return cached, None, True
+            clean_redeemed = self._redeem_sharepoint_folder(norm_folder, base_cookies=None)
+            if clean_redeemed is not None:
+                self._set_cached_share_cookies(norm_folder, clean_redeemed)
+                return clean_redeemed, None, True
+            if session_id and len(cookies.jar) > 0:
+                auth_redeemed = self._redeem_sharepoint_folder(norm_folder, base_cookies=cookies)
+                if auth_redeemed is not None:
+                    self._set_cached_share_cookies(norm_folder, auth_redeemed)
+                    return auth_redeemed, session_id, False
+
+        # Fallback: proactively check/renew expired M365 session (or bootstrap if creds configured)
+        if self._renewer:
             probe_url = str((event.get("source_config") or {}).get("folder_url") or "")
             if session_id:
                 status = self._renewer.check_and_renew(
@@ -305,6 +494,25 @@ class ZipStreamer:
                 )
                 if status.get("valid"):
                     cookies, session_id = self._event_cookies(event)
+            if norm_folder and len(cookies.jar) > 0:
+                post_redeemed = self._redeem_sharepoint_folder(norm_folder, base_cookies=cookies)
+                if post_redeemed is not None:
+                    self._set_cached_share_cookies(norm_folder, post_redeemed)
+                    return post_redeemed, session_id, False
+
+        return cookies, session_id, False
+
+    def stream_photos_zip(
+        self,
+        *,
+        event: dict[str, Any],
+        photos: list[dict[str, Any]],
+    ) -> Iterator[bytes]:
+        if photos:
+            cookies, session_id, is_anonymous_share = self._prepare_zip_cookies(event)
+        else:
+            cookies, session_id = self._event_cookies(event)
+            is_anonymous_share = False
 
         remote_zip_cache: dict[str, bytes] = {}
         seen_names: dict[str, int] = {}
@@ -405,7 +613,7 @@ class ZipStreamer:
                 zs.add(error_report, arcname=err_name)
                 yield from zs.file()
 
-            if session_id and self._renewer:
+            if session_id and self._renewer and not is_anonymous_share:
                 self._renewer.persist_cookie_updates(session_id, shared_client.cookies)
 
             yield from zs.finalize()

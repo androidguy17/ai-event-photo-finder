@@ -56,7 +56,11 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
             const statusTone =
               s.health_status === "active" || s.health_status === "renewed"
                 ? "bg-mint text-mint-ink border-ink/40"
-                : s.health_status === "expired" || s.health_status === "mfa_required"
+                : s.health_status === "expired" ||
+                    s.health_status === "mfa_required" ||
+                    s.health_status === "invalid_credentials" ||
+                    s.health_status === "account_locked" ||
+                    s.health_status === "login_timeout"
                   ? "bg-danger-soft text-danger border-danger/40"
                   : s.has_persistent_sso
                     ? "bg-lavender text-ink border-ink/30"
@@ -68,11 +72,17 @@ export const SessionsPanel: React.FC<SessionsPanelProps> = ({
                   ? "Active"
                   : s.health_status === "mfa_required"
                     ? "MFA needed"
-                    : s.health_status === "expired"
-                      ? "Expired"
-                      : s.has_persistent_sso
-                        ? "Auto-renew ready"
-                        : "Short-lived";
+                    : s.health_status === "invalid_credentials"
+                      ? "Bad login"
+                      : s.health_status === "account_locked"
+                        ? "Locked"
+                        : s.health_status === "login_timeout"
+                          ? "Timeout"
+                          : s.health_status === "expired"
+                            ? "Expired"
+                            : s.has_persistent_sso
+                              ? "Auto-renew ready"
+                              : "Short-lived";
 
             return (
               <div

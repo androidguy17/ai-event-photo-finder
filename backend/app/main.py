@@ -253,7 +253,7 @@ def create_app(
             await asyncio.sleep(8.0)
             while True:
                 sessions = db.list_browser_sessions()
-                if sessions:
+                if sessions or session_renewer.has_auto_credentials():
                     try:
                         results = await asyncio.to_thread(session_renewer.check_and_renew_all)
                         if any(r.get("renewed") for r in results):

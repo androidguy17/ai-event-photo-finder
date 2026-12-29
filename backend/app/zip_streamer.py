@@ -247,27 +247,36 @@ class ZipStreamer:
         event: dict[str, Any],
         photo: dict[str, Any],
     ) -> tuple[bytes, str]:
-        """Fetch one validated full-resolution image, auto-renewing expired M365 sessions."""
+        """Fetch one validated full-resolution image, auto-renewing or bootstrapping M365 sessions."""
         cookies, session_id = self._event_cookies(event)
         try:
             return self._fetch_single_once(
                 photo=photo, cookies=cookies, session_id=session_id
             )
         except UpstreamAuthRequiredError:
-            if not (session_id and self._renewer):
+            if not self._renewer:
                 raise
             probe_url = str((event.get("source_config") or {}).get("folder_url") or "")
-            renewed = self._renewer.check_and_renew(
-                session_id,
-                probe_url=probe_url,
-                force_renew=True,
-                allow_cooldown=True,
-            )
+            if session_id:
+                renewed = self._renewer.check_and_renew(
+                    session_id,
+                    probe_url=probe_url,
+                    force_renew=True,
+                    allow_cooldown=True,
+                )
+            elif self._renewer.has_auto_credentials():
+                renewed = self._renewer.bootstrap_session(
+                    probe_url=probe_url,
+                    allow_cooldown=True,
+                )
+                session_id = renewed.get("session_id")
+            else:
+                raise
             if not renewed.get("valid"):
                 raise
-            fresh_cookies, _ = self._event_cookies(event)
+            fresh_cookies, resolved_sid = self._event_cookies(event)
             return self._fetch_single_once(
-                photo=photo, cookies=fresh_cookies, session_id=session_id
+                photo=photo, cookies=fresh_cookies, session_id=resolved_sid or session_id
             )
 
     def stream_photos_zip(
@@ -277,17 +286,25 @@ class ZipStreamer:
         photos: list[dict[str, Any]],
     ) -> Iterator[bytes]:
         cookies, session_id = self._event_cookies(event)
-        # Proactively check/renew expired M365 session before bulk streaming
-        if session_id and self._renewer and photos:
+        # Proactively check/renew expired M365 session (or bootstrap if creds configured)
+        if self._renewer and photos:
             probe_url = str((event.get("source_config") or {}).get("folder_url") or "")
-            status = self._renewer.check_and_renew(
-                session_id,
-                probe_url=probe_url,
-                force_renew=False,
-                allow_cooldown=True,
-            )
-            if status.get("renewed"):
-                cookies, _ = self._event_cookies(event)
+            if session_id:
+                status = self._renewer.check_and_renew(
+                    session_id,
+                    probe_url=probe_url,
+                    force_renew=False,
+                    allow_cooldown=True,
+                )
+                if status.get("renewed"):
+                    cookies, _ = self._event_cookies(event)
+            elif self._renewer.has_auto_credentials():
+                status = self._renewer.bootstrap_session(
+                    probe_url=probe_url,
+                    allow_cooldown=True,
+                )
+                if status.get("valid"):
+                    cookies, session_id = self._event_cookies(event)
 
         remote_zip_cache: dict[str, bytes] = {}
         seen_names: dict[str, int] = {}

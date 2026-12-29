@@ -320,15 +320,15 @@ async def _attempt_playwright_silent_renew_async(
         except Exception as exc:
             logger.debug("Playwright renew initial goto notice: %s", exc)
 
-        # Wait up to ~12s for silent Entra redirect + KMSI + SharePoint landing
-        deadline = time.monotonic() + 14.0
+        # Wait up to ~20s for silent Entra redirect, automated sign-in, KMSI, and SharePoint landing
+        deadline = time.monotonic() + 22.0
         email_submitted = False
         password_submitted = False
+        kmsi_clicked = False
 
         while time.monotonic() < deadline:
             cur_url = (page.url or "").lower()
             if "sharepoint.com" in cur_url and "login.microsoftonline.com" not in cur_url:
-                # Verify FedAuth cookie is present
                 cookies = await context.cookies()
                 if any(
                     str(c.get("name", "")).lower() == "fedauth"
@@ -338,29 +338,75 @@ async def _attempt_playwright_silent_renew_async(
                     new_state = await context.storage_state()
                     return new_state, "renewed_playwright"
 
-            # Handle "Stay signed in?" KMSI prompt automatically
             try:
-                kmsi_btn = page.locator("#idSIButton9")
-                if await kmsi_btn.count() > 0:
-                    heading = (await page.content()).lower()
-                    if "stay signed in" in heading:
-                        await kmsi_btn.click(timeout=2000)
-                        await asyncio.sleep(1.0)
-                        continue
+                html_low = (await page.content()).lower()
             except Exception:
-                pass
+                html_low = ""
+
+            # Fail fast on bad credentials or account lock so we never trigger lockout
+            if any(
+                marker in html_low
+                for marker in (
+                    "your account or password is incorrect",
+                    "we couldn't find an account with that username",
+                    "enter a valid email address",
+                    "this username may be incorrect",
+                )
+            ):
+                return None, "invalid_credentials"
+
+            if any(
+                marker in html_low
+                for marker in (
+                    "account has been locked",
+                    "tried to sign in too many times",
+                    "help us protect your account",
+                )
+            ):
+                return None, "account_locked"
+
+            # Detect interactive MFA screen early so we don't stall
+            if any(
+                marker in html_low
+                for marker in (
+                    "approve sign in request",
+                    "approve a request on my microsoft authenticator",
+                    "enter the code displayed",
+                    "verify your identity",
+                    "more information required",
+                    "open your authenticator app",
+                )
+            ):
+                return None, "mfa_required"
+
+            # Handle "Stay signed in?" KMSI prompt automatically (click Yes for 90-day ESTSAUTHPERSISTENT)
+            if not kmsi_clicked and "stay signed in" in html_low:
+                try:
+                    kmsi_btn = page.locator("#idSIButton9")
+                    if await kmsi_btn.is_visible(timeout=500):
+                        await kmsi_btn.click(timeout=2000)
+                        kmsi_clicked = True
+                        await asyncio.sleep(1.2)
+                        continue
+                except Exception:
+                    pass
 
             # Handle Microsoft "Pick an account" tile if persistent session shows one
-            try:
-                tile = page.locator("div.table[data-test-id], div.tile-container .table").first
-                if await tile.count() > 0 and "pick an account" in (await page.content()).lower():
-                    await tile.click(timeout=2000)
-                    await asyncio.sleep(1.2)
-                    continue
-            except Exception:
-                pass
+            if "pick an account" in html_low:
+                try:
+                    tile = (
+                        page.locator(f'div[data-test-id="{auto_email}"]').first
+                        if auto_email
+                        else page.locator("div.table[data-test-id], div.tile-container .table").first
+                    )
+                    if await tile.count() > 0:
+                        await tile.click(timeout=2000)
+                        await asyncio.sleep(1.2)
+                        continue
+                except Exception:
+                    pass
 
-            # Optional automated credentials ONLY if explicitly provided via env vars
+            # Automated credentials ONLY if explicitly provided via env vars
             if auto_email and not email_submitted:
                 try:
                     email_input = page.locator('input[type="email"][name="loginfmt"]')
@@ -385,25 +431,9 @@ async def _attempt_playwright_silent_renew_async(
                 except Exception:
                     pass
 
-            # Detect interactive MFA screen early so we don't stall
-            try:
-                html_low = (await page.content()).lower()
-                if any(
-                    marker in html_low
-                    for marker in (
-                        "approve sign in request",
-                        "approve a request on my microsoft authenticator",
-                        "enter the code displayed",
-                        "verify your identity",
-                    )
-                ):
-                    return None, "mfa_required"
-            except Exception:
-                pass
-
             await asyncio.sleep(0.8)
 
-        return None, "login_required"
+        return None, "login_timeout"
     except Exception as exc:
         logger.warning("Playwright silent session renewal failed: %s", exc)
         return None, f"playwright_error: {exc}"
@@ -469,8 +499,136 @@ class SessionRenewer:
         self._on_session_updated = on_session_updated
         self._locks_guard = threading.Lock()
         self._session_locks: dict[int, threading.Lock] = {}
-        self._last_failed_renew: dict[int, float] = {}
+        self._bootstrap_lock = threading.Lock()
+        self._last_failed_renew: dict[int, tuple[float, float]] = {}  # session_id -> (ts, cooldown_secs)
+        self._last_bootstrap_fail: tuple[float, float] = (0.0, 0.0)
         self._last_status: dict[int, dict[str, Any]] = {}
+
+    def has_auto_credentials(self) -> bool:
+        email = (os.getenv("M365_AUTO_EMAIL", "") or self.cfg.m365_auto_email).strip()
+        password = (os.getenv("M365_AUTO_PASSWORD", "") or self.cfg.m365_auto_password).strip()
+        return bool(email and password)
+
+    def _auto_credentials(self) -> tuple[str, str]:
+        email = (os.getenv("M365_AUTO_EMAIL", "") or self.cfg.m365_auto_email).strip()
+        password = (os.getenv("M365_AUTO_PASSWORD", "") or self.cfg.m365_auto_password).strip()
+        return email, password
+
+    def _record_failure(self, session_id: int, reason: str) -> float:
+        cooldown = 300.0 if reason in {"invalid_credentials", "account_locked", "mfa_required"} else 60.0
+        self._last_failed_renew[session_id] = (time.monotonic(), cooldown)
+        return cooldown
+
+    @staticmethod
+    def _error_detail_for_reason(reason: str, *, persistent_sso: bool = False) -> str:
+        if reason == "invalid_credentials":
+            return "M365 auto-login failed: Microsoft rejected the email or password in env (.env / Cloud Run). Check M365_AUTO_EMAIL and M365_AUTO_PASSWORD."
+        if reason == "account_locked":
+            return "M365 auto-login paused: Microsoft reported account protection/lockout. Sign in manually via Connect."
+        if reason == "mfa_required":
+            return "Microsoft requested interactive MFA approval. Click Connect once (and check 'Stay signed in') to establish a 90-day session."
+        if reason == "playwright_unavailable":
+            return "Headless Chromium is not installed in this container for automated M365 login."
+        if reason == "login_timeout":
+            return "Microsoft login timed out while renewing the SharePoint session. Will retry after cooldown."
+        if persistent_sso:
+            return "Session expired and Microsoft requires a fresh sign-in (click Connect and check 'Stay signed in')."
+        return "Session expired and could not be renewed automatically."
+
+    def bootstrap_session(
+        self,
+        *,
+        probe_url: str = "",
+        allow_cooldown: bool = True,
+    ) -> dict[str, Any]:
+        """Log in automatically using M365_AUTO_EMAIL / M365_AUTO_PASSWORD when no session exists yet."""
+        auto_email, auto_password = self._auto_credentials()
+        if not (auto_email and auto_password):
+            return {
+                "valid": False,
+                "status": "no_credentials",
+                "detail": "M365_AUTO_EMAIL / M365_AUTO_PASSWORD not configured.",
+            }
+
+        with self._bootstrap_lock:
+            # Another thread may have already created a session while we waited
+            existing_id = self.db.get_latest_browser_session_id("microsoft")
+            if existing_id is not None:
+                return self.check_and_renew(
+                    existing_id,
+                    probe_url=probe_url,
+                    force_renew=False,
+                    allow_cooldown=allow_cooldown,
+                )
+
+            if allow_cooldown:
+                last_ts, last_cd = self._last_bootstrap_fail
+                if last_ts > 0 and (time.monotonic() - last_ts) < last_cd:
+                    return {
+                        "valid": False,
+                        "status": "cooldown",
+                        "detail": "Recent M365 auto-login failed; waiting for cooldown before retrying.",
+                    }
+
+            target_url = self._find_probe_url_for_session(0, probe_url)
+            if not target_url:
+                return {
+                    "valid": False,
+                    "status": "no_sharepoint_target",
+                    "detail": "No SharePoint event URL available for automated login.",
+                }
+
+            origin = infer_sharepoint_origin(None, target_url)
+            logger.info("Bootstrapping new M365 session via automated headless login...")
+            pw_state, pw_reason = _run_playwright_renew_sync(
+                {"cookies": [], "origins": []},
+                target_url,
+                timeout_ms=self.cfg.playwright_timeout_ms,
+                auto_email=auto_email,
+                auto_password=auto_password,
+            )
+            if pw_state:
+                pw_jar = build_cookie_jar(pw_state)
+                with httpx.Client(
+                    timeout=20.0,
+                    cookies=pw_jar,
+                    headers={"User-Agent": _BROWSER_USER_AGENT},
+                ) as verify_client:
+                    ok, hint = _is_sharepoint_auth_valid(verify_client, origin, target_url)
+                    merged, _ = merge_jar_into_storage_state(pw_state, verify_client.cookies)
+                if ok:
+                    saved = self.db.save_browser_session(
+                        label="BITSoM M365 (Auto)",
+                        storage_state=merged,
+                        provider="microsoft",
+                        account_hint=hint or auto_email,
+                    )
+                    if self._on_session_updated:
+                        self._on_session_updated()
+                    res = {
+                        "session_id": int(saved["id"]),
+                        "valid": True,
+                        "status": "renewed",
+                        "renewed": True,
+                        "has_persistent_sso": has_persistent_sso_cookies(merged),
+                        "cookie_count": len(merged.get("cookies", [])),
+                        "account_hint": hint or auto_email,
+                        "detail": "Signed in automatically via M365 credentials and saved session.",
+                    }
+                    self._last_status[int(saved["id"])] = res
+                    return res
+                pw_reason = "login_timeout"
+
+            cd = 300.0 if pw_reason in {"invalid_credentials", "account_locked", "mfa_required"} else 60.0
+            self._last_bootstrap_fail = (time.monotonic(), cd)
+            detail = self._error_detail_for_reason(pw_reason)
+            logger.warning("Automated M365 bootstrap login failed (%s): %s", pw_reason, detail)
+            return {
+                "valid": False,
+                "status": pw_reason,
+                "renewed": False,
+                "detail": detail,
+            }
 
     def _lock_for(self, session_id: int) -> threading.Lock:
         with self._locks_guard:
@@ -525,8 +683,8 @@ class SessionRenewer:
         with lock:
             now = time.monotonic()
             if allow_cooldown:
-                last_fail = self._last_failed_renew.get(session_id, 0.0)
-                if now - last_fail < 45.0:
+                last_fail = self._last_failed_renew.get(session_id)
+                if last_fail is not None and (now - last_fail[0]) < last_fail[1]:
                     cached = self._last_status.get(session_id)
                     if cached and not cached.get("valid"):
                         return cached
@@ -617,9 +775,9 @@ class SessionRenewer:
                     self._last_status[session_id] = res
                     return res
 
-            # 3. Headless Playwright silent SSO fallback (handles JS KMSI / Entra redirects)
-            auto_email = os.getenv("M365_AUTO_EMAIL", "").strip()
-            auto_password = os.getenv("M365_AUTO_PASSWORD", "").strip()
+            # 3. Headless Playwright silent SSO / automated env-credential login fallback
+            auto_email, auto_password = self._auto_credentials()
+            pw_reason = "expired"
             if persistent_sso or (auto_email and auto_password):
                 logger.info("Attempting headless Playwright renewal for M365 session %d...", session_id)
                 pw_state, pw_reason = _run_playwright_renew_sync(
@@ -642,7 +800,7 @@ class SessionRenewer:
                         self.db.update_browser_session_state(
                             session_id,
                             merged,
-                            account_hint=hint or None,
+                            account_hint=hint or auto_email or None,
                         )
                         if self._on_session_updated:
                             self._on_session_updated()
@@ -653,34 +811,20 @@ class SessionRenewer:
                             "renewed": True,
                             "has_persistent_sso": has_persistent_sso_cookies(merged),
                             "cookie_count": len(merged.get("cookies", [])),
-                            "account_hint": hint,
+                            "account_hint": hint or auto_email,
                             "detail": "Session expired and was automatically renewed via headless browser SSO.",
                         }
                         self._last_status[session_id] = res
                         return res
-                elif pw_reason == "mfa_required":
-                    self._last_failed_renew[session_id] = time.monotonic()
-                    res = {
-                        "session_id": session_id,
-                        "valid": False,
-                        "status": "mfa_required",
-                        "renewed": False,
-                        "has_persistent_sso": persistent_sso,
-                        "detail": "Microsoft requires interactive MFA approval. Click Connect to sign in once with 'Stay signed in' checked.",
-                    }
-                    self._last_status[session_id] = res
-                    return res
+                else:
+                    logger.warning("Playwright renewal failed for session %d (%s).", session_id, pw_reason)
 
-            self._last_failed_renew[session_id] = time.monotonic()
-            detail = (
-                "Session expired and Microsoft requires a fresh sign-in (click Connect and check 'Stay signed in')."
-                if persistent_sso
-                else "Session expired. This session only has short-lived SharePoint cookies (no login.microsoftonline.com 'Stay signed in' token) — sign in via Connect -> Live Browser and click 'Yes' on 'Stay signed in?' so it can auto-renew."
-            )
+            self._record_failure(session_id, pw_reason)
+            detail = self._error_detail_for_reason(pw_reason, persistent_sso=persistent_sso)
             res = {
                 "session_id": session_id,
                 "valid": False,
-                "status": "expired",
+                "status": pw_reason if pw_reason in {"mfa_required", "invalid_credentials", "account_locked", "login_timeout", "playwright_unavailable"} else "expired",
                 "renewed": False,
                 "has_persistent_sso": persistent_sso,
                 "detail": detail,
@@ -689,7 +833,10 @@ class SessionRenewer:
             return res
 
     def check_and_renew_all(self) -> list[dict[str, Any]]:
+        sessions = self.db.list_browser_sessions()
+        if not sessions and self.has_auto_credentials():
+            return [self.bootstrap_session(allow_cooldown=True)]
         results: list[dict[str, Any]] = []
-        for s in self.db.list_browser_sessions():
+        for s in sessions:
             results.append(self.check_and_renew(int(s["id"])))
         return results

@@ -123,3 +123,74 @@ def test_resolve_working_open_url_attaches_share_token():
     assert "onedrive.aspx?" in resolved
     assert "share=cgrTOKEN123" in resolved
     assert "DSC00172.JPG" in resolved
+
+
+def test_zip_streamer_bootstraps_when_no_session_and_handles_failure_cleanly(tmp_path: Path):
+    cfg = Settings(
+        data_dir=tmp_path / "data2",
+        frontend_dist=tmp_path / "no_dist",
+        admin_password="pw",
+        session_secret="sec",
+    )
+    db = Database(cfg.db_path, cfg.session_secret)
+    ev = db.create_event(
+        slug="cloud-imported",
+        title="Cloud Imported",
+        ingestion_mode="playwright_sso",
+        source_config={"folder_url": "https://bitsom-my.sharepoint.com/:f:/r/personal/club/_layouts/15/onedrive.aspx?id=foo&share=tok"},
+    )
+    jpeg = make_jpeg_bytes((40, 120, 80))
+
+    # Case 1: Bootstrap fails (e.g. MFA / invalid creds) -> raises UpstreamAuthRequiredError cleanly (never 500)
+    class FailingRenewer:
+        def has_auto_credentials(self) -> bool:
+            return True
+
+        def persist_cookie_updates(self, session_id: int, jar: httpx.Cookies) -> bool:
+            return False
+
+        def bootstrap_session(self, **kwargs: Any) -> dict[str, Any]:
+            return {"valid": False, "status": "mfa_required", "detail": "MFA needed"}
+
+    streamer_fail = ZipStreamer(
+        db,
+        cfg,
+        fetcher=lambda *a, **kw: b"<html>Sign in</html>",
+        session_renewer=FailingRenewer(),  # type: ignore[arg-type]
+    )
+    try:
+        streamer_fail.fetch_single_photo(
+            event=ev,
+            photo={"id": 1, "filename": "a.jpg", "source_type": "http", "source_url": "https://bitsom-my.sharepoint.com/a.jpg"},
+        )
+        assert False, "Expected UpstreamAuthRequiredError"
+    except UpstreamAuthRequiredError:
+        pass
+
+    # Case 2: Bootstrap succeeds -> saves new session & retries seamlessly
+    class SucceedingRenewer:
+        def has_auto_credentials(self) -> bool:
+            return True
+
+        def persist_cookie_updates(self, session_id: int, jar: httpx.Cookies) -> bool:
+            return False
+
+        def bootstrap_session(self, **kwargs: Any) -> dict[str, Any]:
+            s = db.save_browser_session(
+                label="Auto",
+                storage_state={"cookies": [{"name": "FedAuth", "value": "ok", "domain": "bitsom-my.sharepoint.com", "path": "/"}], "origins": []},
+            )
+            return {"valid": True, "renewed": True, "session_id": s["id"], "status": "renewed"}
+
+    def ok_fetcher(photo: dict[str, Any], *, cookies: httpx.Cookies | None = None, **kwargs: Any) -> bytes:
+        if cookies and cookies.get("FedAuth", domain="bitsom-my.sharepoint.com") == "ok":
+            return jpeg
+        return b"<html>Sign in</html>"
+
+    streamer_ok = ZipStreamer(db, cfg, fetcher=ok_fetcher, session_renewer=SucceedingRenewer())  # type: ignore[arg-type]
+    data, media = streamer_ok.fetch_single_photo(
+        event=ev,
+        photo={"id": 1, "filename": "a.jpg", "source_type": "http", "source_url": "https://bitsom-my.sharepoint.com/a.jpg"},
+    )
+    assert media == "image/jpeg"
+    assert data == jpeg

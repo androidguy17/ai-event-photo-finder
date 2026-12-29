@@ -10,6 +10,38 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+
+def _load_dotenv_files() -> None:
+    """Load key=value pairs from local .env files without overriding real env vars."""
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[2] / ".env",  # repo root: ai-event-photo-finder/.env
+        here.parents[1] / ".env",  # backend/.env
+    ]
+    for env_path in candidates:
+        if not env_path.is_file():
+            continue
+        try:
+            for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                if line.startswith("export "):
+                    line = line[len("export ") :].strip()
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip()
+                if not key:
+                    continue
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                    value = value[1:-1]
+                os.environ.setdefault(key, value)
+        except OSError as exc:
+            logger.debug("Could not read %s: %s", env_path, exc)
+
+
+_load_dotenv_files()
+
 MAX_SELFIES_PER_SEARCH = 3
 
 MATCH_THRESHOLD_PRESETS: tuple[dict[str, object], ...] = (
@@ -127,12 +159,19 @@ class Settings:
         default_factory=lambda: os.getenv("MSAL_REDIRECT_URI", "")
     )
 
-    # Playwright interactive browser settings
+    # Playwright interactive browser & optional automated M365 renewal settings
     playwright_headless: bool = field(
         default_factory=lambda: _parse_bool(os.getenv("PLAYWRIGHT_HEADLESS"), default=True)
     )
     playwright_timeout_ms: int = field(
         default_factory=lambda: int(os.getenv("PLAYWRIGHT_TIMEOUT_MS", "30000"))
+    )
+    m365_auto_email: str = field(
+        default_factory=lambda: os.getenv("M365_AUTO_EMAIL", "").strip()
+    )
+    m365_auto_password: str = field(
+        default_factory=lambda: os.getenv("M365_AUTO_PASSWORD", "").strip(),
+        repr=False,
     )
 
     def __post_init__(self) -> None:

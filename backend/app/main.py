@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
 from fastapi import (
     Depends,
@@ -70,6 +71,7 @@ from app.ingestion.playwright_auth import (
     normalize_storage_state,
 )
 from app.matcher import NoFaceFoundError, SelfieMatcher
+from app.session_renewer import SessionRenewer
 from app.models import (
     BrowserActionRequest,
     BrowserSaveRequest,
@@ -95,7 +97,9 @@ def _encode_selfie_webp(raw_bytes: bytes, max_width: int = 320, quality: int = 7
     """Convert raw selfie bytes into a compact EXIF-stripped WebP thumbnail."""
     try:
         from PIL import Image, ImageOps
+        from app.face_engine import register_heif_support
 
+        register_heif_support()
         with Image.open(BytesIO(raw_bytes)) as img:
             img = ImageOps.exif_transpose(img).convert("RGB")
             if img.width > max_width:
@@ -137,6 +141,49 @@ def _extract_visitor_info(request: Request, session_secret: str) -> tuple[str, s
     return visitor_hash, _classify_device_type(ua)
 
 
+def _resolve_working_open_url(event: dict[str, Any], photo: dict[str, Any]) -> str:
+    """Return a SharePoint open URL that preserves the folder's sharing token when needed."""
+    raw_open = str(photo.get("open_url") or photo.get("source_url") or "").strip()
+    folder_url = str((event.get("source_config") or {}).get("folder_url") or "").strip()
+    if not raw_open:
+        return folder_url
+
+    parsed_open = urlparse(raw_open)
+    if "sharepoint.com" not in (parsed_open.netloc or "").lower():
+        return raw_open
+
+    open_qs = parse_qs(parsed_open.query)
+    if "share" in open_qs or "/:i:/" in parsed_open.path or "/:u:/" in parsed_open.path:
+        return raw_open
+
+    if not folder_url:
+        return raw_open
+
+    parsed_folder = urlparse(folder_url)
+    folder_qs = parse_qs(parsed_folder.query)
+    share_token = (folder_qs.get("share") or [""])[0]
+    if not share_token:
+        return raw_open
+
+    server_rel_file = unquote(parsed_open.path)
+    if "/personal/" in server_rel_file and "/Documents/" in server_rel_file:
+        parent_dir = server_rel_file.rsplit("/", 1)[0]
+        parts = server_rel_file.split("/")
+        if len(parts) >= 4:
+            site_prefix = f"/{parts[1]}/{parts[2]}"
+            viewer_qs = urlencode(
+                {
+                    "id": server_rel_file,
+                    "parent": parent_dir,
+                    "share": share_token,
+                },
+                quote_via=quote,
+            )
+            return f"{parsed_open.scheme}://{parsed_open.netloc}{site_prefix}/_layouts/15/onedrive.aspx?{viewer_qs}"
+
+    return folder_url
+
+
 def create_app(
     cfg: Settings | None = None,
     face_engine: FaceEngine | None = None,
@@ -152,7 +199,6 @@ def create_app(
     broker = ProgressBroker()
     indexer = PhotoIndexer(db, engine, app_cfg, broker=broker)
     matcher = SelfieMatcher(db, engine)
-    streamer = zip_streamer or ZipStreamer(db, app_cfg)
     browser_mgr = PlaywrightBrowserManager(app_cfg)
 
     sync_state: dict[str, Any] = {"dirty": False, "last_sync": 0.0, "task": None}
@@ -187,6 +233,37 @@ def create_app(
         except RuntimeError:
             pass
 
+    session_renewer = SessionRenewer(
+        db,
+        app_cfg,
+        on_session_updated=lambda: _schedule_gcs_sync(15.0),
+    )
+    streamer = zip_streamer or ZipStreamer(db, app_cfg, session_renewer=session_renewer)
+
+    keepalive_interval = max(
+        0,
+        int(os.getenv("SESSION_KEEPALIVE_INTERVAL_SECONDS", "14400")),
+    )
+
+    async def _session_keepalive_loop() -> None:
+        if keepalive_interval <= 0:
+            return
+        try:
+            # Small initial delay so startup stays instant, then refresh sliding cookies
+            await asyncio.sleep(8.0)
+            while True:
+                sessions = db.list_browser_sessions()
+                if sessions:
+                    try:
+                        results = await asyncio.to_thread(session_renewer.check_and_renew_all)
+                        if any(r.get("renewed") for r in results):
+                            await _sync_db_to_gcs()
+                    except Exception as exc:
+                        logger.warning("Background M365 session keep-alive check failed: %s", exc)
+                await asyncio.sleep(keepalive_interval)
+        except asyncio.CancelledError:
+            return
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if app_cfg.face_engine_preload:
@@ -194,7 +271,12 @@ def create_app(
                 engine.load()
             except Exception as exc:
                 logger.warning("Preloading face engine failed (will retry lazily): %s", exc)
+        keepalive_task: asyncio.Task[None] | None = None
+        if keepalive_interval > 0:
+            keepalive_task = asyncio.create_task(_session_keepalive_loop())
         yield
+        if keepalive_task is not None:
+            keepalive_task.cancel()
         pending_task = sync_state.get("task")
         if pending_task is not None:
             pending_task.cancel()
@@ -214,6 +296,7 @@ def create_app(
     app.state.matcher = matcher
     app.state.zip_streamer = streamer
     app.state.browser_mgr = browser_mgr
+    app.state.session_renewer = session_renewer
 
     allow_all_origins = "*" in app_cfg.cors_origins
     app.add_middleware(
@@ -370,7 +453,7 @@ def create_app(
                 content={
                     "detail": "This photo requires BITSoM Microsoft sign-in. Tap Open Original to view or save it.",
                     "code": "requires_sso",
-                    "open_url": photo.get("open_url", ""),
+                    "open_url": _resolve_working_open_url(event, photo),
                 },
             )
         except Exception as exc:
@@ -467,6 +550,8 @@ def create_app(
                 selfie_bytes_list=raw_list,
                 threshold=effective_threshold,
             )
+            for item in result.get("matches", []):
+                item["open_url"] = _resolve_working_open_url(event, item)
             visitor_hash, device_type = _extract_visitor_info(request, app_cfg.session_secret)
             match_count = int(result.get("match_count", 0))
             db.record_analytics_event(
@@ -1082,7 +1167,43 @@ def create_app(
     # ------------------------------------------------------------------
     @app.get("/api/admin/sessions", dependencies=[Depends(require_admin)])
     async def admin_list_sessions() -> dict[str, Any]:
-        return {"sessions": db.list_browser_sessions()}
+        sessions = db.list_browser_sessions()
+        for s in sessions:
+            cached = session_renewer.get_cached_status(int(s["id"]))
+            if cached:
+                s["health_status"] = cached.get("status", "")
+                s["health_valid"] = bool(cached.get("valid"))
+                s["health_detail"] = cached.get("detail", "")
+        return {"sessions": sessions}
+
+    @app.post("/api/admin/sessions/renew-all", dependencies=[Depends(require_admin)])
+    async def admin_renew_all_sessions() -> dict[str, Any]:
+        results = await asyncio.to_thread(session_renewer.check_and_renew_all)
+        if any(r.get("renewed") for r in results):
+            await _sync_db_to_gcs()
+        return {"results": results}
+
+    @app.post("/api/admin/sessions/{session_id}/renew", dependencies=[Depends(require_admin)])
+    async def admin_renew_session(
+        session_id: int,
+        force: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        result = await asyncio.to_thread(
+            session_renewer.check_and_renew,
+            session_id,
+            force_renew=force,
+            allow_cooldown=False,
+        )
+        if result.get("renewed"):
+            await _sync_db_to_gcs()
+        return result
+
+    @app.get("/api/admin/sessions/{session_id}/export", dependencies=[Depends(require_admin)])
+    async def admin_export_session(session_id: int) -> dict[str, Any]:
+        state = db.get_browser_storage_state(session_id)
+        if state is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        return {"session_id": session_id, "storage_state": state}
 
     @app.post("/api/admin/sessions/import", dependencies=[Depends(require_admin)], status_code=201)
     async def admin_import_session(body: SessionImportRequest) -> dict[str, Any]:

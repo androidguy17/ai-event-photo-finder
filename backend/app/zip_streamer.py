@@ -15,6 +15,7 @@ import zipstream
 
 from app.config import Settings, settings
 from app.database import Database
+from app.session_renewer import SessionRenewer
 
 logger = logging.getLogger(__name__)
 
@@ -178,34 +179,61 @@ class ZipStreamer:
         db: Database,
         cfg: Settings = settings,
         fetcher: Callable[..., bytes] | None = None,
+        session_renewer: SessionRenewer | None = None,
     ) -> None:
         self.db = db
         self.cfg = cfg
         self._fetcher = fetcher or default_fetch_bytes
         self._is_default_fetcher = fetcher is None
+        self._renewer = session_renewer
 
-    def _event_cookies(self, event: dict[str, Any]) -> httpx.Cookies:
+    def _resolve_session_id(self, event: dict[str, Any]) -> int | None:
         source_config = event.get("source_config") or {}
         session_id = source_config.get("session_id")
-        storage_state = (
-            self.db.get_browser_storage_state(int(session_id)) if session_id else None
-        )
-        return _build_cookie_jar_from_storage_state(storage_state)
+        if session_id:
+            return int(session_id)
+        # Fallback for events imported via cookie-free bundle onto Cloud Run:
+        # automatically use the newest saved M365 session if one exists.
+        if event.get("ingestion_mode") in {"playwright_sso", "onedrive_link"}:
+            return self.db.get_latest_browser_session_id("microsoft")
+        return None
 
-    def fetch_single_photo(
+    def _event_cookies(self, event: dict[str, Any]) -> tuple[httpx.Cookies, int | None]:
+        session_id = self._resolve_session_id(event)
+        storage_state = (
+            self.db.get_browser_storage_state(session_id) if session_id else None
+        )
+        return _build_cookie_jar_from_storage_state(storage_state), session_id
+
+    def _fetch_single_once(
         self,
         *,
-        event: dict[str, Any],
         photo: dict[str, Any],
+        cookies: httpx.Cookies,
+        session_id: int | None,
     ) -> tuple[bytes, str]:
-        """Fetch one validated full-resolution image and return (bytes, media_type)."""
-        cookies = self._event_cookies(event)
-        data = self._fetcher(
-            photo,
-            cookies=cookies,
-            timeout=self.cfg.http_timeout_seconds,
-            remote_zip_cache={},
-        )
+        if self._is_default_fetcher:
+            with httpx.Client(
+                follow_redirects=True,
+                timeout=self.cfg.http_timeout_seconds,
+                cookies=cookies,
+            ) as client:
+                data = default_fetch_bytes(
+                    photo,
+                    cookies=cookies,
+                    timeout=self.cfg.http_timeout_seconds,
+                    remote_zip_cache={},
+                    client=client,
+                )
+                if session_id and self._renewer:
+                    self._renewer.persist_cookie_updates(session_id, client.cookies)
+        else:
+            data = self._fetcher(
+                photo,
+                cookies=cookies,
+                timeout=self.cfg.http_timeout_seconds,
+                remote_zip_cache={},
+            )
         media_type = detect_image_media_type(data)
         if media_type is None:
             raise UpstreamAuthRequiredError(
@@ -213,13 +241,54 @@ class ZipStreamer:
             )
         return data, media_type
 
+    def fetch_single_photo(
+        self,
+        *,
+        event: dict[str, Any],
+        photo: dict[str, Any],
+    ) -> tuple[bytes, str]:
+        """Fetch one validated full-resolution image, auto-renewing expired M365 sessions."""
+        cookies, session_id = self._event_cookies(event)
+        try:
+            return self._fetch_single_once(
+                photo=photo, cookies=cookies, session_id=session_id
+            )
+        except UpstreamAuthRequiredError:
+            if not (session_id and self._renewer):
+                raise
+            probe_url = str((event.get("source_config") or {}).get("folder_url") or "")
+            renewed = self._renewer.check_and_renew(
+                session_id,
+                probe_url=probe_url,
+                force_renew=True,
+                allow_cooldown=True,
+            )
+            if not renewed.get("valid"):
+                raise
+            fresh_cookies, _ = self._event_cookies(event)
+            return self._fetch_single_once(
+                photo=photo, cookies=fresh_cookies, session_id=session_id
+            )
+
     def stream_photos_zip(
         self,
         *,
         event: dict[str, Any],
         photos: list[dict[str, Any]],
     ) -> Iterator[bytes]:
-        cookies = self._event_cookies(event)
+        cookies, session_id = self._event_cookies(event)
+        # Proactively check/renew expired M365 session before bulk streaming
+        if session_id and self._renewer and photos:
+            probe_url = str((event.get("source_config") or {}).get("folder_url") or "")
+            status = self._renewer.check_and_renew(
+                session_id,
+                probe_url=probe_url,
+                force_renew=False,
+                allow_cooldown=True,
+            )
+            if status.get("renewed"):
+                cookies, _ = self._event_cookies(event)
+
         remote_zip_cache: dict[str, bytes] = {}
         seen_names: dict[str, int] = {}
         skipped: list[str] = []
@@ -318,6 +387,9 @@ class ZipStreamer:
                 err_name = _dedupe_name("_download_errors.txt", seen_names)
                 zs.add(error_report, arcname=err_name)
                 yield from zs.file()
+
+            if session_id and self._renewer:
+                self._renewer.persist_cookie_updates(session_id, shared_client.cookies)
 
             yield from zs.finalize()
         finally:

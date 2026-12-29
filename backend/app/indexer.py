@@ -60,6 +60,9 @@ def make_webp_thumbnail(
     image_bytes: bytes, max_width: int = 320, quality: int = 75
 ) -> tuple[bytes, int, int]:
     """Create a ~300px wide compressed WebP thumbnail (~15-25 KB) in memory."""
+    from app.face_engine import register_heif_support
+
+    register_heif_support()
     with Image.open(BytesIO(image_bytes)) as img:
         img = ImageOps.exif_transpose(img)
         orig_w, orig_h = img.size

@@ -14,6 +14,26 @@ from app.config import Settings, settings
 
 logger = logging.getLogger(__name__)
 
+_HEIF_REGISTERED = False
+
+
+def register_heif_support() -> bool:
+    """Register pillow-heif with Pillow once so .heic / .heif iOS photos decode natively."""
+    global _HEIF_REGISTERED
+    if _HEIF_REGISTERED:
+        return True
+    try:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+        _HEIF_REGISTERED = True
+        return True
+    except Exception:
+        return False
+
+
+register_heif_support()
+
 
 @dataclass
 class DetectedFace:
@@ -53,11 +73,12 @@ def decode_image_bytes(image_bytes: bytes) -> np.ndarray:
     if img is not None and img.size > 0:
         return img
 
-    # Fallback to Pillow for formats OpenCV cannot decode directly.
+    # Fallback to Pillow (with pillow-heif for .heic/.heif) for formats OpenCV cannot decode directly.
     try:
         from io import BytesIO
         from PIL import Image, ImageOps
 
+        register_heif_support()
         with Image.open(BytesIO(image_bytes)) as pil_img:
             pil_img = ImageOps.exif_transpose(pil_img)
             if pil_img.mode != "RGB":

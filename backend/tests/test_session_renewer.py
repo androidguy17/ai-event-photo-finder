@@ -1,0 +1,125 @@
+"""Tests for automatic M365 session renewal, cookie merging, fallback session, and SharePoint open_url."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from app.config import Settings
+from app.database import Database
+from app.main import _resolve_working_open_url
+from app.session_renewer import (
+    has_persistent_sso_cookies,
+    merge_jar_into_storage_state,
+)
+from app.zip_streamer import UpstreamAuthRequiredError, ZipStreamer
+from tests.conftest import make_jpeg_bytes
+
+
+def test_merge_jar_and_persistent_sso_detection():
+    state = {
+        "cookies": [
+            {"name": "FedAuth", "value": "old", "domain": "bitsom-my.sharepoint.com", "path": "/"},
+            {"name": "ESTSAUTHPERSISTENT", "value": "keep", "domain": ".login.microsoftonline.com", "path": "/"},
+        ],
+        "origins": [],
+    }
+    assert has_persistent_sso_cookies(state) is True
+
+    jar = httpx.Cookies()
+    jar.set("FedAuth", "fresh-token", domain="bitsom-my.sharepoint.com", path="/")
+    jar.set("rtFa", "new-rtfa", domain=".sharepoint.com", path="/")
+
+    merged, changed = merge_jar_into_storage_state(state, jar)
+    assert changed is True
+    by_name = {c["name"]: c["value"] for c in merged["cookies"]}
+    assert by_name["FedAuth"] == "fresh-token"
+    assert by_name["rtFa"] == "new-rtfa"
+    assert by_name["ESTSAUTHPERSISTENT"] == "keep"
+
+
+def test_zip_streamer_auto_fallback_and_renew_on_expired(tmp_path: Path):
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        frontend_dist=tmp_path / "no_dist",
+        admin_password="pw",
+        session_secret="sec",
+    )
+    db = Database(cfg.db_path, cfg.session_secret)
+    ev = db.create_event(
+        slug="imported-event",
+        title="Imported",
+        ingestion_mode="playwright_sso",
+        source_config={"folder_url": "https://bitsom-my.sharepoint.com/:f:/r/personal/club/_layouts/15/onedrive.aspx?id=foo&share=tok123"},
+    )
+    sess = db.save_browser_session(
+        label="BITSoM M365",
+        storage_state={
+            "cookies": [
+                {"name": "FedAuth", "value": "expired", "domain": "bitsom-my.sharepoint.com", "path": "/"},
+            ],
+            "origins": [],
+        },
+    )
+
+    jpeg = make_jpeg_bytes((120, 80, 40))
+    calls = {"fetch": 0, "renew": 0}
+
+    def fake_fetcher(photo: dict[str, Any], *, cookies: httpx.Cookies | None = None, **kwargs: Any) -> bytes:
+        calls["fetch"] += 1
+        val = cookies.get("FedAuth", domain="bitsom-my.sharepoint.com") if cookies else None
+        if val == "fresh":
+            return jpeg
+        return b"<html>Sign in to your account</html>"
+
+    class FakeRenewer:
+        def persist_cookie_updates(self, session_id: int, jar: httpx.Cookies) -> bool:
+            return False
+
+        def check_and_renew(self, session_id: int, **kwargs: Any) -> dict[str, Any]:
+            calls["renew"] += 1
+            assert session_id == sess["id"]
+            db.update_browser_session_state(
+                session_id,
+                {
+                    "cookies": [
+                        {"name": "FedAuth", "value": "fresh", "domain": "bitsom-my.sharepoint.com", "path": "/"},
+                    ],
+                    "origins": [],
+                },
+            )
+            return {"valid": True, "renewed": True, "status": "renewed"}
+
+    streamer = ZipStreamer(db, cfg, fetcher=fake_fetcher, session_renewer=FakeRenewer())  # type: ignore[arg-type]
+    data, media = streamer.fetch_single_photo(
+        event=ev,
+        photo={"id": 1, "filename": "DSC0001.JPG", "source_type": "http", "source_url": "https://bitsom-my.sharepoint.com/a.jpg"},
+    )
+    assert media == "image/jpeg"
+    assert data == jpeg
+    assert calls["fetch"] == 2
+    assert calls["renew"] == 1
+
+
+def test_resolve_working_open_url_attaches_share_token():
+    event = {
+        "source_config": {
+            "folder_url": (
+                "https://bitsom-my.sharepoint.com/:f:/r/personal/photography_club_bitsom_edu_in/"
+                "_layouts/15/onedrive.aspx?id=%2Fpersonal%2Fphotography_club_bitsom_edu_in%2FDocuments%2FAperture"
+                "&share=cgrTOKEN123"
+            )
+        }
+    }
+    photo = {
+        "open_url": (
+            "https://bitsom-my.sharepoint.com/personal/photography_club_bitsom_edu_in/"
+            "Documents/Aperture/11-12-2026%20%28FILMY%20SHAAM%29/DSLR%20Photography/DSC00172.JPG"
+        )
+    }
+    resolved = _resolve_working_open_url(event, photo)
+    assert "onedrive.aspx?" in resolved
+    assert "share=cgrTOKEN123" in resolved
+    assert "DSC00172.JPG" in resolved

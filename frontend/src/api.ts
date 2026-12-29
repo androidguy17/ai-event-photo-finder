@@ -109,8 +109,23 @@ export interface BrowserSession {
   provider: string;
   account_hint: string;
   cookie_count: number;
+  has_persistent_sso?: boolean;
+  health_status?: string;
+  health_valid?: boolean;
+  health_detail?: string;
   expires_at: string;
   updated_at: string;
+}
+
+export interface SessionRenewResult {
+  session_id: number;
+  valid: boolean;
+  status: string;
+  renewed?: boolean;
+  has_persistent_sso?: boolean;
+  cookie_count?: number;
+  account_hint?: string;
+  detail: string;
 }
 
 export interface AdminMeResponse {
@@ -894,6 +909,29 @@ export async function adminDeleteSession(sessionId: number): Promise<void> {
   await handleJson(
     await fetch(`/api/admin/sessions/${sessionId}`, {
       method: "DELETE",
+      credentials: "include",
+    })
+  );
+}
+
+export async function adminRenewSession(
+  sessionId: number,
+  force = false
+): Promise<SessionRenewResult> {
+  return handleJson<SessionRenewResult>(
+    await fetch(`/api/admin/sessions/${sessionId}/renew?force=${force ? "true" : "false"}`, {
+      method: "POST",
+      credentials: "include",
+    })
+  );
+}
+
+export async function adminExportSession(sessionId: number): Promise<{
+  session_id: number;
+  storage_state: Record<string, unknown>;
+}> {
+  return handleJson(
+    await fetch(`/api/admin/sessions/${sessionId}/export`, {
       credentials: "include",
     })
   );

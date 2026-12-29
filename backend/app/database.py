@@ -904,10 +904,17 @@ class Database:
         result: list[dict[str, Any]] = []
         for r in rows:
             cookie_count = 0
+            has_persistent_sso = False
             try:
                 decrypted = self._fernet.decrypt(r["storage_state_enc"].encode("ascii"))
                 state = json.loads(decrypted.decode("utf-8"))
-                cookie_count = len(state.get("cookies", []))
+                cookies = state.get("cookies", [])
+                cookie_count = len(cookies)
+                has_persistent_sso = any(
+                    str(c.get("name", "")).lower()
+                    in {"estsauthpersistent", "estsauth", "estsauthlight"}
+                    for c in cookies
+                )
             except (InvalidToken, ValueError):
                 cookie_count = 0
             result.append(
@@ -917,11 +924,52 @@ class Database:
                     "provider": r["provider"],
                     "account_hint": r["account_hint"],
                     "cookie_count": cookie_count,
+                    "has_persistent_sso": has_persistent_sso,
                     "expires_at": r["expires_at"],
                     "updated_at": r["updated_at"],
                 }
             )
         return result
+
+    def update_browser_session_state(
+        self,
+        session_id: int,
+        storage_state: dict[str, Any],
+        *,
+        account_hint: str | None = None,
+        expires_at: str | None = None,
+    ) -> bool:
+        payload = json.dumps(storage_state).encode("utf-8")
+        encrypted = self._fernet.encrypt(payload).decode("ascii")
+        now = utc_now_iso()
+        fields = ["storage_state_enc = ?", "updated_at = ?"]
+        params: list[Any] = [encrypted, now]
+        if account_hint is not None:
+            fields.append("account_hint = ?")
+            params.append(account_hint)
+        if expires_at is not None:
+            fields.append("expires_at = ?")
+            params.append(expires_at)
+        params.append(session_id)
+        with self._lock, self.connect() as conn:
+            cur = conn.execute(
+                f"UPDATE browser_sessions SET {', '.join(fields)} WHERE id = ?",
+                params,
+            )
+            return cur.rowcount > 0
+
+    def get_latest_browser_session_id(self, provider: str = "microsoft") -> int | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id FROM browser_sessions
+                WHERE provider = ?
+                ORDER BY updated_at DESC
+                LIMIT 1
+                """,
+                (provider,),
+            ).fetchone()
+        return int(row["id"]) if row is not None else None
 
     def get_browser_storage_state(self, session_id: int) -> dict[str, Any] | None:
         with self.connect() as conn:

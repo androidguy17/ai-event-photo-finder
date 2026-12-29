@@ -9,6 +9,7 @@ import {
   adminDeleteEventCover,
   adminDeleteSession,
   adminExportEventBundle,
+  adminExportSession,
   adminGetMsalAuthUrl,
   adminImportEventBundle,
   adminListEvents,
@@ -16,6 +17,7 @@ import {
   adminLogin,
   adminLogout,
   adminMe,
+  adminRenewSession,
   adminStartIndex,
   adminStartZipUploadIndex,
   adminUpdateEvent,
@@ -434,6 +436,47 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
     }
   };
 
+  const handleRenewSession = async (sessionId: number) => {
+    try {
+      const res = await adminRenewSession(sessionId, false);
+      await refreshData();
+      if (res.valid) {
+        toast.success(res.detail || "Session is active.");
+      } else {
+        toast.error(res.detail || "Session expired — click Connect to sign in.");
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Could not check/renew session.");
+    }
+  };
+
+  const handleCopySession = async (sessionId: number) => {
+    try {
+      const res = await adminExportSession(sessionId);
+      await copyToClipboard(JSON.stringify(res.storage_state));
+      toast.success("Copied full M365 session JSON (paste into Cloud Run → M365 Sessions).");
+    } catch (err: any) {
+      toast.error(err.message || "Could not copy session JSON.");
+    }
+  };
+
+  const handleSessionChange = async (sessionId: number | null) => {
+    setSelectedSessionId(sessionId);
+    if (!selectedEvent) return;
+    try {
+      await adminUpdateEvent(selectedEvent.id, {
+        source_config: {
+          ...(selectedEvent.source_config || {}),
+          session_id: sessionId,
+        },
+      });
+      await refreshData();
+      toast.success(sessionId ? "Linked M365 session to event." : "Unlinked M365 session.");
+    } catch (err: any) {
+      toast.error(err.message || "Could not save event session.");
+    }
+  };
+
   const handleMsalStart = async () => {
     try {
       const url = await adminGetMsalAuthUrl();
@@ -591,6 +634,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
                   setMobileDrawerOpen(false);
                   setBrowserModalOpen(true);
                 }}
+                onRenewSession={handleRenewSession}
+                onCopySession={handleCopySession}
                 onDeleteSession={handleDeleteSession}
               />
             </DrawerContent>
@@ -619,6 +664,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
               onOpenCreate={() => setCreateDialogOpen(true)}
               onOpenImport={() => setImportDialogOpen(true)}
               onConnectSession={() => setBrowserModalOpen(true)}
+              onRenewSession={handleRenewSession}
+              onCopySession={handleCopySession}
               onDeleteSession={handleDeleteSession}
             />
           </aside>
@@ -644,7 +691,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
                 onCopyShareLink={handleCopyShareLink}
                 onSwitchMode={handleSwitchMode}
                 onSourceUrlChange={setSourceUrlInput}
-                onSessionChange={setSelectedSessionId}
+                onSessionChange={handleSessionChange}
                 onMsalTokenChange={setMsalToken}
                 onMinConfidenceChange={setMinConfidence}
                 onResumeModeChange={setResumeMode}

@@ -14,6 +14,8 @@ interface EventSidebarProps {
   onOpenCreate: () => void;
   onOpenImport: () => void;
   onConnectSession: () => void;
+  onRenewSession: (sessionId: number) => Promise<void>;
+  onCopySession: (sessionId: number) => Promise<void>;
   onDeleteSession: (sessionId: number) => Promise<void>;
   bare?: boolean;
 }
@@ -27,6 +29,8 @@ export const EventSidebar: React.FC<EventSidebarProps> = ({
   onOpenCreate,
   onOpenImport,
   onConnectSession,
+  onRenewSession,
+  onCopySession,
   onDeleteSession,
   bare = false,
 }) => {
@@ -108,6 +112,8 @@ export const EventSidebar: React.FC<EventSidebarProps> = ({
       <SessionsPanel
         sessions={sessions}
         onConnect={onConnectSession}
+        onRenewSession={onRenewSession}
+        onCopySession={onCopySession}
         onDeleteSession={onDeleteSession}
       />
     </div>

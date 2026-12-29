@@ -188,6 +188,15 @@ class PhotoIndexer:
                             max_width=self.cfg.thumbnail_max_width,
                             quality=self.cfg.thumbnail_quality,
                         )
+                        max_work_edge = max(int(self.cfg.det_size) * 2, 1920)
+                        long_edge = max(pw, ph)
+                        if long_edge > max_work_edge:
+                            scale = max_work_edge / float(long_edge)
+                            preview_img = cv2.resize(
+                                preview_img,
+                                (max(1, int(pw * scale)), max(1, int(ph * scale))),
+                                interpolation=cv2.INTER_AREA,
+                            )
                         return preview_img, thumb_webp, pw, ph
                     del preview_img
             except Exception:

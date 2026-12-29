@@ -317,7 +317,7 @@ async def enumerate_sharepoint_folder_with_session(
                         )
                         preview_url = (
                             f"{site_url}/_layouts/15/getpreview.ashx"
-                            f"?path={quote(rel, safe='/')}&resolution=6"
+                            f"?path={quote(rel, safe='/')}&resolution=4"
                         )
                         open_url = f"{origin}{quote(rel, safe='/')}"
                         candidates.append(

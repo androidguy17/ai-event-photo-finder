@@ -10,7 +10,7 @@ interface SnapPipelineHeroProps {
   onJumpLatest?: () => void;
 }
 
-type Beat = "hunt" | "lock" | "carry" | "saved";
+type WorkerBeat = "hunt" | "lock" | "carry";
 
 const REEL_FRAMES_TOP = [
   { src: "/brand/hero/frame-other-1.webp", alt: "Campus friends group photo" },
@@ -30,19 +30,25 @@ const REEL_FRAMES_BOTTOM = [
   { src: "/brand/hero/frame-other-1.webp", alt: "Campus friends group photo" },
 ];
 
+const DYNAMIC_STATEMENTS = [
+  { text: "Find yourself in the crowd.", highlight: "bg-butter" },
+  { text: "No more scrolling 1,000+ photos.", highlight: "bg-lavender" },
+  { text: "One selfie. Every candid.", highlight: "bg-mint" },
+  { text: "Spot your gang in seconds.", highlight: "bg-peach" },
+  { text: "From film roll to camera roll.", highlight: "bg-butter" },
+  { text: "Find you. Save fast.", highlight: "bg-mint" },
+];
+
 /** Single 35mm cinema frame cell with its OWN sprocket holes + black borders,
  *  so the entire perforated film strip physically rolls together! */
 const FilmCell: React.FC<{ src: string; alt: string }> = ({ src, alt }) => (
-  <div className="flex w-[94px] sm:w-[104px] shrink-0 flex-col bg-[#18181B] px-[4px] py-[4px]">
-    {/* Top moving sprocket holes */}
+  <div className="flex w-[92px] sm:w-[102px] shrink-0 flex-col bg-[#18181B] px-[4px] py-[4px]">
     <div className="flex items-center justify-around pb-[4px]" aria-hidden="true">
       <span className="h-[5px] w-[7px] rounded-[1.5px] bg-[#FAF8F3]" />
       <span className="h-[5px] w-[7px] rounded-[1.5px] bg-[#FAF8F3]" />
       <span className="h-[5px] w-[7px] rounded-[1.5px] bg-[#FAF8F3]" />
     </div>
-
-    {/* Nano Banana 3:2 photo frame */}
-    <div className="h-[54px] sm:h-[60px] w-full overflow-hidden rounded-[4px] border border-[#3F3F46] bg-cream">
+    <div className="h-[52px] sm:h-[58px] w-full overflow-hidden rounded-[4px] border border-[#3F3F46] bg-cream">
       <img
         src={src}
         alt={alt}
@@ -50,8 +56,6 @@ const FilmCell: React.FC<{ src: string; alt: string }> = ({ src, alt }) => (
         className="h-full w-full object-cover object-[50%_22%]"
       />
     </div>
-
-    {/* Bottom moving sprocket holes */}
     <div className="flex items-center justify-around pt-[4px]" aria-hidden="true">
       <span className="h-[5px] w-[7px] rounded-[1.5px] bg-[#FAF8F3]" />
       <span className="h-[5px] w-[7px] rounded-[1.5px] bg-[#FAF8F3]" />
@@ -67,7 +71,6 @@ const MovingFilmReel: React.FC<{
   paused?: boolean;
 }> = ({ frames, reverse = false, paused = false }) => {
   const loop = useMemo(() => [...frames, ...frames], [frames]);
-
   return (
     <div className="w-full overflow-hidden border-y-[1.5px] border-ink bg-[#18181B] shadow-brutal-xs">
       <div
@@ -90,191 +93,339 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
   onJumpLatest,
 }) => {
   const prefersReduced = useReducedMotion();
-  const [beat, setBeat] = useState<Beat>("hunt");
-  const [reelSide, setReelSide] = useState<"top" | "bottom">("top");
-  const [savedCount, setSavedCount] = useState(1);
+  const [topBeat, setTopBeat] = useState<WorkerBeat>("hunt");
+  const [botBeat, setBotBeat] = useState<WorkerBeat>("hunt");
+  const [statementIdx, setStatementIdx] = useState(0);
+  const [savedCount, setSavedCount] = useState(2);
+  const [folderPulseKey, setFolderPulseKey] = useState(0);
+  const [topSeq, setTopSeq] = useState(0);
+  const [botSeq, setBotSeq] = useState(0);
   const timersRef = useRef<number[]>([]);
 
-  const clearTimers = () => {
-    timersRef.current.forEach((t) => window.clearTimeout(t));
-    timersRef.current = [];
+  const registerSave = () => {
+    setSavedCount((c) => (c >= 99 ? 1 : c + 1));
+    setFolderPulseKey((k) => k + 1);
   };
 
+  // Rotating fun headline statements in the middle background
   useEffect(() => {
     if (prefersReduced) return;
-    const runCycle = (side: "top" | "bottom") => {
-      setReelSide(side);
-      setBeat("hunt");
-      timersRef.current = [
-        window.setTimeout(() => setBeat("lock"), 1750),
-        window.setTimeout(() => setBeat("carry"), 2500),
-        window.setTimeout(() => {
-          setBeat("saved");
-          setSavedCount((c) => (c >= 99 ? 1 : c + 1));
-        }, 3850),
-        window.setTimeout(() => {
-          runCycle(side === "top" ? "bottom" : "top");
-        }, 5150),
-      ];
-    };
-    runCycle("top");
-    return clearTimers;
+    const id = window.setInterval(() => {
+      setStatementIdx((prev) => (prev + 1) % DYNAMIC_STATEMENTS.length);
+    }, 2550);
+    return () => window.clearInterval(id);
   }, [prefersReduced]);
 
-  const handleTapTrigger = () => {
+  // Dual out-of-phase reel hunter bots working side by side!
+  useEffect(() => {
     if (prefersReduced) return;
-    clearTimers();
-    const nextSide = reelSide === "top" ? "bottom" : "top";
-    setReelSide(nextSide);
-    setBeat("lock");
-    timersRef.current = [
-      window.setTimeout(() => setBeat("carry"), 650),
-      window.setTimeout(() => {
-        setBeat("saved");
-        setSavedCount((c) => (c >= 99 ? 1 : c + 1));
-      }, 1900),
-      window.setTimeout(() => {
-        setReelSide(nextSide === "top" ? "bottom" : "top");
-        setBeat("hunt");
-      }, 3150),
-      window.setTimeout(() => {
-        setBeat("lock");
-      }, 4900),
-    ];
+
+    const CYCLE_MS = 5200;
+
+    const startTopLoop = () => {
+      setTopBeat("hunt");
+      timersRef.current.push(
+        window.setTimeout(() => {
+          setTopSeq((s) => s + 1);
+          setTopBeat("lock");
+        }, 1600),
+        window.setTimeout(() => setTopBeat("carry"), 2350),
+        window.setTimeout(() => {
+          setTopBeat("hunt");
+          registerSave();
+        }, 3550)
+      );
+    };
+
+    const startBottomLoop = () => {
+      setBotBeat("hunt");
+      timersRef.current.push(
+        window.setTimeout(() => {
+          setBotSeq((s) => s + 1);
+          setBotBeat("lock");
+        }, 1600),
+        window.setTimeout(() => setBotBeat("carry"), 2350),
+        window.setTimeout(() => {
+          setBotBeat("hunt");
+          registerSave();
+        }, 3550)
+      );
+    };
+
+    startTopLoop();
+    const topInterval = window.setInterval(startTopLoop, CYCLE_MS);
+
+    // Offset bottom bot by half a cycle so both bots continuously feed My Photos!
+    let botInterval: number | undefined;
+    const botStarter = window.setTimeout(() => {
+      startBottomLoop();
+      botInterval = window.setInterval(startBottomLoop, CYCLE_MS);
+    }, CYCLE_MS / 2);
+
+    return () => {
+      window.clearInterval(topInterval);
+      window.clearTimeout(botStarter);
+      if (botInterval) window.clearInterval(botInterval);
+      timersRef.current.forEach((t) => window.clearTimeout(t));
+      timersRef.current = [];
+    };
+  }, [prefersReduced]);
+
+  const handleTapStage = () => {
+    setStatementIdx((prev) => (prev + 1) % DYNAMIC_STATEMENTS.length);
   };
 
-  const activeMatchSrc =
-    reelSide === "top"
-      ? "/brand/hero/frame-match-1.webp"
-      : "/brand/hero/frame-match-2.webp";
-
-  const isCelebrating = beat === "saved" || beat === "carry";
-
-  // Flying mini-bot positions (percent of the stage container)
-  const botTarget = useMemo(() => {
-    if (beat === "hunt") {
-      return {
-        left: reelSide === "top" ? "50%" : "44%",
-        top: reelSide === "top" ? "26%" : "58%",
-        rotate: reelSide === "top" ? -8 : 8,
-        scale: 1,
-      };
-    }
-    if (beat === "lock") {
-      return {
-        left: reelSide === "top" ? "48%" : "48%",
-        top: reelSide === "top" ? "25%" : "59%",
-        rotate: reelSide === "top" ? -4 : 4,
-        scale: 1.08,
-      };
-    }
-    if (beat === "carry") {
-      return {
-        left: "65%",
-        top: "43%",
-        rotate: 10,
-        scale: 0.96,
-      };
-    }
-    return {
-      left: "48%",
-      top: "44%",
-      rotate: 0,
-      scale: 1.04,
-    };
-  }, [beat, reelSide]);
+  const activeStatement = DYNAMIC_STATEMENTS[statementIdx];
 
   return (
     <section
-      aria-label="BITSnap animated film reel showcase"
+      aria-label="BITSnap animated AI bot squad showcase"
       className="overflow-hidden rounded-[22px] border-[1.5px] border-ink bg-paper shadow-brutal-lg"
     >
       {/* Interactive Warm-Cream Stage */}
       <div
-        onPointerDown={handleTapTrigger}
-        className="relative h-[326px] sm:h-[346px] w-full overflow-hidden cursor-pointer select-none touch-manipulation"
+        onPointerDown={handleTapStage}
+        className="relative h-[340px] sm:h-[358px] w-full overflow-hidden cursor-pointer select-none touch-manipulation"
         style={{
           backgroundImage: "radial-gradient(rgba(24,24,27,0.08) 1px, transparent 1px)",
           backgroundSize: "18px 18px",
         }}
       >
-        {/* TOP EDGE-TO-EDGE MOVING 35MM FILM REEL (tilted -3°, scrolling left) */}
-        <div className="pointer-events-none absolute -left-8 -right-8 top-[8px] -rotate-[2.8deg] z-10">
+        {/* TOP EDGE-TO-EDGE MOVING 35MM FILM REEL (tilted -2.6°, scrolling left) */}
+        <div className="pointer-events-none absolute -left-8 -right-8 top-[6px] -rotate-[2.6deg] z-10">
           <MovingFilmReel frames={REEL_FRAMES_TOP} paused={Boolean(prefersReduced)} />
         </div>
 
-        {/* BOTTOM EDGE-TO-EDGE MOVING 35MM FILM REEL (tilted +3°, scrolling right) */}
-        <div className="pointer-events-none absolute -left-8 -right-8 bottom-[8px] rotate-[2.8deg] z-10">
+        {/* BOTTOM EDGE-TO-EDGE MOVING 35MM FILM REEL (tilted +2.6°, scrolling right) */}
+        <div className="pointer-events-none absolute -left-8 -right-8 bottom-[6px] rotate-[2.6deg] z-10">
           <MovingFilmReel frames={REEL_FRAMES_BOTTOM} reverse paused={Boolean(prefersReduced)} />
         </div>
 
-        {/* === LEFT: YOU (Nano Banana waving orange-jacket student, always looking right at bot) === */}
+        {/* === CENTER BACKGROUND: DYNAMIC ROTATING FUN STATEMENTS === */}
+        <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 z-10 flex items-center justify-center px-[96px] sm:px-[122px]">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeStatement.text}
+              initial={{ opacity: 0, y: 10, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.95 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="text-center"
+            >
+              <span
+                className={cn(
+                  "inline-block rounded-xl border-[1.5px] border-ink px-3 py-1.5 font-display text-[14px] sm:text-[17px] font-bold leading-snug text-ink shadow-brutal-xs",
+                  activeStatement.highlight
+                )}
+              >
+                {activeStatement.text}
+              </span>
+            </motion.div>
+          </AnimatePresence>
+        </div>
+
+        {/* === LEFT: SOLID OPAQUE "YOUR SELFIE" REFERENCE CARD (static, scanned by Bot A!) === */}
+        <div className="pointer-events-none absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-20">
+          <div className="-rotate-3 rounded-xl border-[1.5px] border-ink bg-surface p-1 pb-2 shadow-brutal-sm w-[76px] sm:w-[88px]">
+            <div className="relative aspect-[4/5] w-full overflow-hidden rounded-lg border border-ink bg-[#FFF1DE]">
+              <img
+                src="/brand/hero/you-ref.webp"
+                alt="Reference selfie photo being scanned by the AI bot"
+                draggable={false}
+                className="h-full w-full object-cover object-top"
+              />
+              {/* Crisp Blue AI Face-Lock Corner Brackets */}
+              <div className="absolute inset-1.5 pointer-events-none" aria-hidden="true">
+                <span className="absolute left-0 top-0 h-2.5 w-2.5 border-l-2 border-t-2 border-[#2563EB]" />
+                <span className="absolute right-0 top-0 h-2.5 w-2.5 border-r-2 border-t-2 border-[#2563EB]" />
+                <span className="absolute bottom-2 left-0 h-2.5 w-2.5 border-b-2 border-l-2 border-[#2563EB]" />
+                <span className="absolute bottom-2 right-0 h-2.5 w-2.5 border-b-2 border-r-2 border-[#2563EB]" />
+              </div>
+              {/* Continuous gentle scan beam over the reference face */}
+              {!prefersReduced && (
+                <div
+                  aria-hidden="true"
+                  className="animate-scan-beam absolute inset-x-1 h-[2.5px] rounded-full bg-[#2563EB] shadow-[0_0_8px_#3B82F6]"
+                />
+              )}
+            </div>
+            <p className="mt-1 text-center font-display text-[8px] sm:text-[9px] font-bold tracking-wider text-ink">
+              YOUR SELFIE
+            </p>
+          </div>
+          {/* Small REF badge perched on corner */}
+          <span className="absolute -top-2 -right-1 rounded-full border border-ink bg-lavender px-1.5 py-[1px] font-display text-[8px] font-bold text-ink shadow-brutal-xs">
+            REF
+          </span>
+        </div>
+
+        {/* === BOT A: REFERENCE SCANNER BOT (hovers beside YOUR SELFIE, glass pointing right at him!) === */}
         <motion.div
           animate={
-            isCelebrating && !prefersReduced
-              ? { y: [0, -6, 0], rotate: [0, 3, -1, 0] }
-              : { y: [0, -2, 0] }
+            prefersReduced
+              ? undefined
+              : { y: [-3, 4, -3], rotate: [-4, 4, -4] }
           }
-          transition={{ duration: isCelebrating ? 0.65 : 2.6, repeat: Infinity, ease: "easeInOut" }}
-          className="pointer-events-none absolute left-2 sm:left-4 top-1/2 -translate-y-[48%] z-20 flex flex-col items-center"
+          transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
+          className="pointer-events-none absolute left-[84px] sm:left-[104px] top-[56%] -translate-y-1/2 z-30"
         >
-          {/* Celebration sparkles */}
-          <AnimatePresence>
-            {isCelebrating && (
-              <>
-                <motion.span
-                  initial={{ scale: 0, opacity: 0 }}
-                  animate={{ scale: 1.1, opacity: 1, rotate: [0, 20, 0] }}
-                  exit={{ scale: 0, opacity: 0 }}
-                  transition={{ duration: 0.35 }}
-                  className="absolute -top-1 left-2 text-lg leading-none text-[#F57E10]"
-                  aria-hidden="true"
-                >
-                  ✦
-                </motion.span>
-                <motion.span
-                  initial={{ scale: 0, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1, y: -5 }}
-                  exit={{ scale: 0, opacity: 0 }}
-                  transition={{ duration: 0.35, delay: 0.1 }}
-                  className="absolute top-1 right-1 text-sm leading-none text-[#18181B]"
-                  aria-hidden="true"
-                >
-                  ✦
-                </motion.span>
-              </>
-            )}
-          </AnimatePresence>
-
           <img
-            src="/brand/hero/you-hero.webp"
-            alt="You waving happily as BITSnap finds your photos"
+            src="/brand/hero/bot-mini.webp"
+            alt="AI bot scanning your reference selfie"
             draggable={false}
-            className="h-[104px] sm:h-[118px] w-auto object-contain drop-shadow-[2px_3px_0_rgba(24,24,27,0.14)]"
+            className="h-[42px] sm:h-[48px] w-auto scale-x-[-1] object-contain drop-shadow-[1px_2px_0_rgba(24,24,27,0.16)]"
           />
-          <span className="-mt-1 rounded-full border-[1.25px] border-ink bg-surface px-2.5 py-[1px] font-display text-[9px] font-bold text-ink shadow-brutal-xs">
-            YOU
-          </span>
+          {!prefersReduced && (
+            <span className="absolute left-0 top-1 h-3.5 w-3.5 rounded-full border-2 border-[#2563EB] opacity-70 animate-ping" />
+          )}
         </motion.div>
+
+        {/* === BOT B: TOP REEL HUNTER BOT === */}
+        <motion.div
+          animate={
+            prefersReduced
+              ? { left: "50%", top: "26%", rotate: 0 }
+              : topBeat === "hunt"
+              ? { left: ["34%", "56%", "46%"], top: ["27%", "25%", "27%"], rotate: [-6, 6, -3] }
+              : topBeat === "lock"
+              ? { left: "48%", top: "26%", rotate: -3, scale: 1.08 }
+              : { left: "67%", top: "42%", rotate: 10, scale: 0.96 }
+          }
+          transition={
+            topBeat === "hunt"
+              ? { duration: 1.55, ease: "easeInOut" }
+              : topBeat === "carry"
+              ? { duration: 1.05, ease: [0.22, 1, 0.36, 1] }
+              : { type: "spring", stiffness: 280, damping: 20 }
+          }
+          className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
+        >
+          <img
+            src="/brand/hero/bot-mini.webp"
+            alt="AI bot scanning top film reel"
+            draggable={false}
+            className="h-[46px] sm:h-[52px] w-auto object-contain drop-shadow-[1.5px_2.5px_0_rgba(24,24,27,0.16)]"
+          />
+        </motion.div>
+
+        {/* === BOT C: BOTTOM REEL HUNTER BOT (subtle mint/aqua hue tint for playful squad variety!) === */}
+        <motion.div
+          animate={
+            prefersReduced
+              ? { left: "50%", top: "74%", rotate: 0 }
+              : botBeat === "hunt"
+              ? { left: ["56%", "34%", "46%"], top: ["72%", "74%", "72%"], rotate: [6, -6, 3] }
+              : botBeat === "lock"
+              ? { left: "49%", top: "73%", rotate: 4, scale: 1.08 }
+              : { left: "68%", top: "55%", rotate: -10, scale: 0.96 }
+          }
+          transition={
+            botBeat === "hunt"
+              ? { duration: 1.55, ease: "easeInOut" }
+              : botBeat === "carry"
+              ? { duration: 1.05, ease: [0.22, 1, 0.36, 1] }
+              : { type: "spring", stiffness: 280, damping: 20 }
+          }
+          className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
+        >
+          <img
+            src="/brand/hero/bot-mini.webp"
+            alt="AI bot scanning bottom film reel"
+            draggable={false}
+            style={{ filter: "hue-rotate(-75deg) saturate(1.1)" }}
+            className="h-[46px] sm:h-[52px] w-auto object-contain drop-shadow-[1.5px_2.5px_0_rgba(24,24,27,0.16)]"
+          />
+        </motion.div>
+
+        {/* === MATCHED PHOTO #1 (dragged from TOP reel by Bot B) === */}
+        <AnimatePresence>
+          {(topBeat === "lock" || topBeat === "carry") && !prefersReduced && (
+            <motion.div
+              key={`top-drag-${topSeq}`}
+              initial={{ left: "52%", top: "14%", scale: 0.65, rotate: -6, opacity: 0 }}
+              animate={
+                topBeat === "lock"
+                  ? { left: "56%", top: "21%", scale: 0.95, rotate: 0, opacity: 1 }
+                  : { left: "79%", top: "46%", scale: 0.56, rotate: 8, opacity: 1 }
+              }
+              exit={{ scale: 0.15, opacity: 0 }}
+              transition={{ duration: topBeat === "carry" ? 1.0 : 0.3, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-none absolute z-40 -translate-x-1/2 -translate-y-1/2"
+            >
+              <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border-[1.25px] border-ink bg-butter px-2 py-[1px] font-display text-[9px] font-bold text-ink shadow-brutal-xs">
+                98% MATCH
+              </span>
+              <div className="relative h-[54px] w-[82px] overflow-hidden rounded-lg border-[2px] border-[#2563EB] bg-cream shadow-brutal">
+                <img
+                  src="/brand/hero/frame-match-1.webp"
+                  alt="Matched top reel photo"
+                  className="h-full w-full object-cover object-[50%_22%]"
+                />
+                <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full border border-ink bg-mint">
+                  <Check className="h-2.5 w-2.5 text-ink stroke-[3]" />
+                </span>
+              </div>
+              <svg viewBox="0 0 24 24" className="absolute -bottom-3 -right-3 h-5 w-5 drop-shadow-[1px_1px_0_#18181B]">
+                <path d="M4 3L20 11L12.5 13L9.5 20L4 3Z" fill="#FFFFFF" stroke="#18181B" strokeWidth="2.2" strokeLinejoin="round" />
+              </svg>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* === MATCHED PHOTO #2 (dragged from BOTTOM reel by Bot C) === */}
+        <AnimatePresence>
+          {(botBeat === "lock" || botBeat === "carry") && !prefersReduced && (
+            <motion.div
+              key={`bot-drag-${botSeq}`}
+              initial={{ left: "52%", top: "85%", scale: 0.65, rotate: 6, opacity: 0 }}
+              animate={
+                botBeat === "lock"
+                  ? { left: "57%", top: "77%", scale: 0.95, rotate: 0, opacity: 1 }
+                  : { left: "80%", top: "53%", scale: 0.56, rotate: -8, opacity: 1 }
+              }
+              exit={{ scale: 0.15, opacity: 0 }}
+              transition={{ duration: botBeat === "carry" ? 1.0 : 0.3, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-none absolute z-40 -translate-x-1/2 -translate-y-1/2"
+            >
+              <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border-[1.25px] border-ink bg-mint px-2 py-[1px] font-display text-[9px] font-bold text-ink shadow-brutal-xs">
+                97% MATCH
+              </span>
+              <div className="relative h-[54px] w-[82px] overflow-hidden rounded-lg border-[2px] border-[#2563EB] bg-cream shadow-brutal">
+                <img
+                  src="/brand/hero/frame-match-2.webp"
+                  alt="Matched bottom reel photo"
+                  className="h-full w-full object-cover object-[50%_22%]"
+                />
+                <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full border border-ink bg-mint">
+                  <Check className="h-2.5 w-2.5 text-ink stroke-[3]" />
+                </span>
+              </div>
+              <svg viewBox="0 0 24 24" className="absolute -bottom-3 -right-3 h-5 w-5 drop-shadow-[1px_1px_0_#18181B]">
+                <path d="M4 3L20 11L12.5 13L9.5 20L4 3Z" fill="#FCE38A" stroke="#18181B" strokeWidth="2.2" strokeLinejoin="round" />
+              </svg>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* === RIGHT: OPEN BUTTER-YELLOW "MY PHOTOS" FOLDER === */}
         <motion.div
+          key={`folder-wrap-${folderPulseKey > 0 ? "active" : "idle"}`}
           animate={
-            beat === "saved" && !prefersReduced
-              ? { scale: [1, 1.15, 0.95, 1] }
+            folderPulseKey > 0 && !prefersReduced
+              ? { scale: [1, 1.13, 0.96, 1] }
               : { scale: 1 }
           }
-          transition={{ duration: 0.45, ease: "easeOut" }}
-          className="pointer-events-none absolute right-3 sm:right-5 top-1/2 -translate-y-[46%] z-20 flex flex-col items-center"
+          transition={{ duration: 0.4, ease: "easeOut" }}
+          className="pointer-events-none absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center"
         >
-          {/* Floating +1 badge */}
           <AnimatePresence>
-            {beat === "saved" && (
+            {folderPulseKey > 0 && (
               <motion.span
+                key={folderPulseKey}
                 initial={{ y: 4, scale: 0.6, opacity: 0 }}
                 animate={{ y: -24, scale: 1.08, opacity: 1 }}
                 exit={{ y: -38, opacity: 0 }}
-                transition={{ duration: 0.65, ease: "easeOut" }}
+                transition={{ duration: 0.7, ease: "easeOut" }}
                 className="absolute -top-3 right-0 z-30 rounded-full border-[1.25px] border-ink bg-mint px-2 py-[1px] font-display text-[10px] font-bold text-mint-ink shadow-brutal-xs"
               >
                 +1 Saved!
@@ -282,14 +433,11 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
             )}
           </AnimatePresence>
 
-          {/* Live folder counter */}
           <span className="absolute -right-1 -top-2 z-20 flex h-6 min-w-[24px] items-center justify-center rounded-full border-[1.5px] border-ink bg-mint px-1 font-display text-[10px] font-bold tabular-nums text-ink shadow-brutal-xs">
             {savedCount}
           </span>
 
-          {/* Folder SVG with real Nano Banana peeking snapshots */}
-          <div className="relative h-[74px] w-[92px] sm:h-[82px] sm:w-[100px]">
-            {/* Back folder tab */}
+          <div className="relative h-[70px] w-[86px] sm:h-[78px] sm:w-[96px]">
             <svg viewBox="0 0 100 80" className="absolute inset-0 h-full w-full" aria-hidden="true">
               <path
                 d="M6 18C6 14 9 11 13 11H35L42 19H87C91 19 94 22 94 26V67C94 71 91 74 87 74H13C9 74 6 71 6 67V18Z"
@@ -299,16 +447,12 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
                 strokeLinejoin="round"
               />
             </svg>
-
-            {/* Peeking miniature Nano Banana matched photos inside */}
-            <div className="absolute left-3 top-1.5 h-8 w-11 -rotate-6 overflow-hidden rounded-[4px] border-[1.5px] border-ink bg-cream shadow-sm">
+            <div className="absolute left-2.5 top-1.5 h-7 w-10 -rotate-6 overflow-hidden rounded-[4px] border-[1.5px] border-ink bg-cream shadow-sm">
               <img src="/brand/hero/frame-match-1.webp" alt="" className="h-full w-full object-cover" />
             </div>
-            <div className="absolute right-3 top-1 h-8 w-11 rotate-6 overflow-hidden rounded-[4px] border-[1.5px] border-ink bg-cream shadow-sm">
+            <div className="absolute right-2.5 top-1 h-7 w-10 rotate-6 overflow-hidden rounded-[4px] border-[1.5px] border-ink bg-cream shadow-sm">
               <img src="/brand/hero/frame-match-2.webp" alt="" className="h-full w-full object-cover" />
             </div>
-
-            {/* Front butter-yellow flap */}
             <svg viewBox="0 0 100 80" className="absolute inset-0 h-full w-full" aria-label="My Photos folder">
               <path
                 d="M4 31C4 27.5 6.8 25 10.2 25H89.8C93.2 25 96 27.5 96 31L92.5 67C92.1 71 88.9 74 85 74H15C11.1 74 7.9 71 7.5 67L4 31Z"
@@ -331,112 +475,6 @@ export const SnapPipelineHero: React.FC<SnapPipelineHeroProps> = ({
             </svg>
           </div>
         </motion.div>
-
-        {/* === CENTER: FLYING CUTE MINI AI BOT (Nano Banana transparent sprite!) === */}
-        <motion.div
-          animate={
-            prefersReduced
-              ? { left: "44%", top: "42%", rotate: 0, scale: 1 }
-              : {
-                  left: beat === "hunt"
-                    ? reelSide === "top"
-                      ? ["32%", "48%", "41%"]
-                      : ["48%", "34%", "44%"]
-                    : botTarget.left,
-                  top: botTarget.top,
-                  rotate: botTarget.rotate,
-                  scale: botTarget.scale,
-                }
-          }
-          transition={
-            beat === "hunt"
-              ? { duration: 1.7, ease: "easeInOut" }
-              : beat === "carry"
-              ? { duration: 1.05, ease: [0.22, 1, 0.36, 1] }
-              : { type: "spring", stiffness: 280, damping: 22 }
-          }
-          className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
-        >
-          <img
-            src="/brand/hero/bot-mini.webp"
-            alt="Cute mini AI bot scanning the film reels"
-            draggable={false}
-            className="h-[62px] sm:h-[70px] w-auto object-contain drop-shadow-[2px_3px_0_rgba(24,24,27,0.16)]"
-          />
-          {/* Subtle live search pulse while hunting */}
-          {beat === "hunt" && !prefersReduced && (
-            <span className="absolute right-0 top-2 h-5 w-5 rounded-full border-2 border-[#2563EB] opacity-75 animate-ping" />
-          )}
-        </motion.div>
-
-        {/* === LIFTED & DRAGGED MATCHED GROUP PHOTO (with blue box, 98% pill & mouse cursor) === */}
-        <AnimatePresence>
-          {(beat === "lock" || beat === "carry") && !prefersReduced && (
-            <motion.div
-              key={`carry-${reelSide}-${savedCount}`}
-              initial={{
-                left: "52%",
-                top: reelSide === "top" ? "15%" : "82%",
-                scale: 0.72,
-                rotate: reelSide === "top" ? -5 : 5,
-                opacity: 0,
-              }}
-              animate={
-                beat === "lock"
-                  ? {
-                      left: "56%",
-                      top: reelSide === "top" ? "21%" : "72%",
-                      scale: 1,
-                      rotate: 0,
-                      opacity: 1,
-                    }
-                  : {
-                      left: "79%",
-                      top: "48%",
-                      scale: 0.62,
-                      rotate: 9,
-                      opacity: 1,
-                    }
-              }
-              exit={{ scale: 0.15, opacity: 0, y: 8 }}
-              transition={{
-                duration: beat === "carry" ? 1.0 : 0.32,
-                ease: [0.22, 1, 0.36, 1],
-              }}
-              className="pointer-events-none absolute z-40 -translate-x-1/2 -translate-y-1/2"
-            >
-              {/* Clean 98% Match pill perched neatly ABOVE the card (never obscured!) */}
-              <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border-[1.25px] border-ink bg-butter px-2 py-[1px] font-display text-[9px] font-bold text-ink shadow-brutal-xs">
-                98% MATCH
-              </span>
-
-              <div className="relative h-[60px] w-[92px] sm:h-[66px] sm:w-[100px] overflow-hidden rounded-lg border-[2px] border-[#2563EB] bg-cream shadow-brutal">
-                <img
-                  src={activeMatchSrc}
-                  alt="Matched group photo"
-                  className="h-full w-full object-cover object-[50%_22%]"
-                />
-                <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full border border-ink bg-mint">
-                  <Check className="h-2.5 w-2.5 text-ink stroke-[3]" />
-                </span>
-              </div>
-
-              {/* Crisp mouse pointer dragging the photo */}
-              <svg
-                viewBox="0 0 24 24"
-                className="absolute -bottom-3 -right-3 h-6 w-6 drop-shadow-[1.5px_1.5px_0_#18181B]"
-              >
-                <path
-                  d="M4 3L20 11L12.5 13L9.5 20L4 3Z"
-                  fill="#FFFFFF"
-                  stroke="#18181B"
-                  strokeWidth="2.2"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
 
       {/* Clean Bottom Caption Bar */}

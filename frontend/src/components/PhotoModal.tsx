@@ -1,13 +1,14 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Lightbox from "yet-another-react-lightbox";
 import Counter from "yet-another-react-lightbox/plugins/counter";
 import Zoom from "yet-another-react-lightbox/plugins/zoom";
 import "yet-another-react-lightbox/styles.css";
 import "yet-another-react-lightbox/plugins/counter.css";
-import { Check, Download, Loader2 } from "lucide-react";
+import { Check, Download, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import {
   downloadSingleFullRes,
+  getFullResPhotoUrl,
   SsoRequiredError,
   type PhotoMatch,
 } from "../api";
@@ -23,6 +24,8 @@ interface PhotoModalProps {
   onToggleSelect: (photoId: number) => void;
 }
 
+type HdState = "idle" | "loading" | "ready" | "fallback";
+
 export const PhotoModal: React.FC<PhotoModalProps> = ({
   eventSlug,
   photos,
@@ -33,19 +36,71 @@ export const PhotoModal: React.FC<PhotoModalProps> = ({
   onToggleSelect,
 }) => {
   const [downloading, setDownloading] = useState(false);
+  const [hdUrls, setHdUrls] = useState<Record<number, string>>({});
+  const [hdStates, setHdStates] = useState<Record<number, HdState>>({});
+  const hdUrlsRef = useRef<Record<number, string>>({});
+
   const isOpen = index !== null && index >= 0 && index < photos.length;
   const activePhoto = isOpen && index !== null ? photos[index] : null;
   const activeSelected = activePhoto ? selectedIds.has(activePhoto.photo_id) : false;
 
-  const slides = React.useMemo(
+  // Revoke any cached full-res object URLs on unmount
+  useEffect(() => {
+    return () => {
+      Object.values(hdUrlsRef.current).forEach((url) => URL.revokeObjectURL(url));
+      hdUrlsRef.current = {};
+    };
+  }, []);
+
+  // Progressively load full-res HD original for the active slide (thumbnail displays instantly)
+  useEffect(() => {
+    if (!isOpen || !activePhoto) return;
+    const pid = activePhoto.photo_id;
+    if (hdUrlsRef.current[pid]) return;
+
+    const controller = new AbortController();
+    setHdStates((prev) => ({ ...prev, [pid]: "loading" }));
+
+    (async () => {
+      try {
+        const resp = await fetch(getFullResPhotoUrl(eventSlug, pid, true), {
+          signal: controller.signal,
+        });
+        if (!resp.ok) {
+          setHdStates((prev) => ({ ...prev, [pid]: "fallback" }));
+          return;
+        }
+        const blob = await resp.blob();
+        if (controller.signal.aborted || !blob.size || !blob.type.startsWith("image/")) {
+          if (!controller.signal.aborted) {
+            setHdStates((prev) => ({ ...prev, [pid]: "fallback" }));
+          }
+          return;
+        }
+        const objectUrl = URL.createObjectURL(blob);
+        hdUrlsRef.current[pid] = objectUrl;
+        setHdUrls((prev) => ({ ...prev, [pid]: objectUrl }));
+        setHdStates((prev) => ({ ...prev, [pid]: "ready" }));
+      } catch (err: any) {
+        if (err?.name !== "AbortError") {
+          setHdStates((prev) => ({ ...prev, [pid]: "fallback" }));
+        }
+      }
+    })();
+
+    return () => controller.abort();
+  }, [isOpen, activePhoto?.photo_id, eventSlug]);
+
+  const slides = useMemo(
     () =>
       photos.map((photo) => ({
-        src: photo.thumbnail_url,
+        src: hdUrls[photo.photo_id] || photo.thumbnail_url,
         alt: photo.filename,
         width: photo.width > 0 ? photo.width : undefined,
         height: photo.height > 0 ? photo.height : undefined,
+        photoId: photo.photo_id,
       })),
-    [photos]
+    [photos, hdUrls]
   );
 
   const handleDownload = async () => {
@@ -87,7 +142,7 @@ export const PhotoModal: React.FC<PhotoModalProps> = ({
       carousel={{ finite: false, padding: 12 }}
       animation={{ fade: 200, swipe: 260 }}
       controller={{ closeOnBackdropClick: true }}
-      zoom={{ maxZoomPixelRatio: 3, doubleClickMaxStops: 2 }}
+      zoom={{ maxZoomPixelRatio: 4, doubleClickMaxStops: 2 }}
       counter={{ container: { style: { top: "max(0.9rem, env(safe-area-inset-top))" } } }}
       toolbar={{
         buttons: [
@@ -131,13 +186,29 @@ export const PhotoModal: React.FC<PhotoModalProps> = ({
       }}
       render={{
         slideFooter: ({ slide }) => {
-          const matched = photos.find((p) => p.thumbnail_url === slide.src);
+          const slidePhotoId = (slide as { photoId?: number }).photoId;
+          const matched = photos.find((p) => p.photo_id === slidePhotoId);
           if (!matched) return null;
+          const state = hdStates[matched.photo_id] || "idle";
           return (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pt-10 pb-[max(1rem,env(safe-area-inset-bottom))]">
               <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 text-white">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-bold">{matched.filename}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="truncate text-sm font-bold">{matched.filename}</p>
+                    {state === "loading" && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white/90">
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        Loading HD
+                      </span>
+                    )}
+                    {state === "ready" && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-ink bg-mint px-2 py-0.5 text-[10px] font-extrabold text-mint-ink">
+                        <Sparkles className="h-2.5 w-2.5" />
+                        FULL HD
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-white/80">
                     {matched.face_count > 1 ? `${matched.face_count} people · ` : ""}
                     {matched.width > 0 && matched.height > 0

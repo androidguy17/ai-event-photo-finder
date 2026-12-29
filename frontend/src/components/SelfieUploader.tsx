@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from "react";
-import { Camera, ImagePlus, Plus, X } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Camera, CheckCircle2, ImagePlus, Plus, X } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
@@ -23,12 +23,14 @@ interface SelfieUploaderProps {
 
 const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 const IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|heic|heif|bmp|avif)$/i;
+const HEIC_EXT_REGEX = /\.(heic|heif)$/i;
+const ACCEPTED_SELFIE_TYPES = "image/*,.heic,.heif,image/heic,image/heif";
 
 function validateFiles(fileList: File[], remainingSlots: number): File[] {
   const valid: File[] = [];
   for (const file of fileList) {
     const isImage =
-      file.type.startsWith("image/") || (file.type === "" && IMAGE_EXT_REGEX.test(file.name));
+      file.type.startsWith("image/") || IMAGE_EXT_REGEX.test(file.name);
     if (!isImage) {
       toast.error(`"${file.name}" isn't a supported photo. Pick a JPG, PNG, or HEIC image.`);
       continue;
@@ -61,6 +63,7 @@ export const SelfieUploader: React.FC<SelfieUploaderProps> = ({
 }) => {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const libraryInputRef = useRef<HTMLInputElement | null>(null);
+  const [unrenderableIds, setUnrenderableIds] = useState<Record<string, boolean>>({});
 
   const remaining = Math.max(0, maxSelfies - items.length);
   const isFull = remaining === 0;
@@ -89,7 +92,7 @@ export const SelfieUploader: React.FC<SelfieUploaderProps> = ({
         ref={cameraInputRef}
         id="selfie-camera-input"
         type="file"
-        accept="image/*"
+        accept={ACCEPTED_SELFIE_TYPES}
         capture="user"
         className="sr-only"
         aria-label="Take a selfie with camera"
@@ -102,7 +105,7 @@ export const SelfieUploader: React.FC<SelfieUploaderProps> = ({
         ref={libraryInputRef}
         id="selfie-library-input"
         type="file"
-        accept="image/*"
+        accept={ACCEPTED_SELFIE_TYPES}
         multiple={remaining > 1}
         className="sr-only"
         aria-label="Choose selfie photos from library"
@@ -165,11 +168,26 @@ export const SelfieUploader: React.FC<SelfieUploaderProps> = ({
                       transition={{ duration: 0.16 }}
                       className="relative h-full w-full overflow-hidden rounded-xl border-[1.5px] border-ink bg-surface shadow-brutal-xs"
                     >
-                      <img
-                        src={item.previewUrl}
-                        alt={`Uploaded selfie ${idx + 1}`}
-                        className="h-full w-full object-cover object-[50%_20%]"
-                      />
+                      {unrenderableIds[item.id] ? (
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-lavender/45 px-2 text-center">
+                          <CheckCircle2 className="h-5 w-5 text-mint-ink" />
+                          <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-butter">
+                            {HEIC_EXT_REGEX.test(item.file.name) ? "HEIC" : "PHOTO"}
+                          </span>
+                          <span className="max-w-full truncate text-[9.5px] font-semibold text-ink/80">
+                            {item.file.name}
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={item.previewUrl}
+                          alt={`Uploaded selfie ${idx + 1}`}
+                          onError={() =>
+                            setUnrenderableIds((prev) => ({ ...prev, [item.id]: true }))
+                          }
+                          className="h-full w-full object-cover object-[50%_20%]"
+                        />
+                      )}
                       {scanning && (
                         <div
                           aria-hidden="true"

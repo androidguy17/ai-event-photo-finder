@@ -55,52 +55,52 @@ const ROTATING_PHRASES: RotatingPhrase[] = [
   },
   {
     id: "in-5-secs",
-    words: ["YOU", "IN", "5", "SECS"],
+    words: ["IN", "5", "SECONDS"],
     tag: "INSTANT · 5s",
     targets: [
       { kind: "find" },
-      { kind: "words", start: 2, count: 2 },
+      { kind: "words", start: 1, count: 2 },
     ],
   },
   {
     id: "your-gang",
-    words: ["YOUR", "GANG", "NOW"],
+    words: ["WITH", "YOUR", "GANG"],
     tag: "GROUP SHOT · 98%",
     targets: [
       { kind: "words", start: 1, count: 2 },
-      { kind: "words", start: 0, count: 2 },
+      { kind: "words", start: 2, count: 1 },
     ],
   },
   {
     id: "every-candid",
-    words: ["EVERY", "CANDID"],
+    words: ["IN", "EVERY", "CANDID"],
     tag: "UNPOSED · 99%",
     targets: [
-      { kind: "words", start: 0, count: 2 },
+      { kind: "words", start: 1, count: 2 },
       { kind: "find" },
     ],
   },
   {
     id: "best-angles",
-    words: ["BEST", "ANGLES"],
+    words: ["AT", "EVERY", "ANGLE"],
     tag: "3D FACE-LOCK",
     targets: [
-      { kind: "words", start: 1, count: 1 },
-      { kind: "words", start: 0, count: 2 },
+      { kind: "words", start: 2, count: 1 },
+      { kind: "words", start: 1, count: 2 },
     ],
   },
   {
     id: "stage-moments",
-    words: ["STAGE", "MOMENTS"],
+    words: ["ON", "THE", "STAGE"],
     tag: "SPOTLIGHT · HD",
     targets: [
       { kind: "find" },
-      { kind: "words", start: 0, count: 1 },
+      { kind: "words", start: 2, count: 1 },
     ],
   },
   {
     id: "group-pic",
-    words: ["EVERY", "GROUP", "PIC"],
+    words: ["IN", "GROUP", "PICS"],
     tag: "SQUAD · 1-TAP",
     targets: [
       { kind: "words", start: 1, count: 2 },
@@ -109,20 +109,20 @@ const ROTATING_PHRASES: RotatingPhrase[] = [
   },
   {
     id: "campus-memories",
-    words: ["CAMPUS", "MEMORIES"],
+    words: ["IN", "CAMPUS", "MEMORIES"],
     tag: "BITSoM · HD",
     targets: [
-      { kind: "words", start: 1, count: 1 },
-      { kind: "words", start: 0, count: 2 },
+      { kind: "words", start: 2, count: 1 },
+      { kind: "words", start: 1, count: 2 },
     ],
   },
   {
     id: "hd-original",
-    words: ["HD", "ORIGINALS"],
+    words: ["IN", "FULL", "HD"],
     tag: "FULL-RES · .ZIP",
     targets: [
       { kind: "find" },
-      { kind: "words", start: 0, count: 2 },
+      { kind: "words", start: 1, count: 2 },
     ],
   },
 ];
@@ -867,7 +867,7 @@ const FigmaEditorialTextStage: React.FC<{
               transition={{ duration: 0.18 }}
               className="absolute -top-[20px] lg:-top-[22px] -left-[1.5px] whitespace-nowrap rounded-[3px] bg-[#2563EB] px-1.5 lg:px-2 py-[1.5px] lg:py-[2px] font-mono text-[8px] sm:text-[9px] lg:text-[10px] font-bold tracking-wider text-white shadow-sm"
             >
-              {isSelectingFind ? `FIND · ${phrase.tag}` : phrase.tag}
+              {isSelectingFind ? `FIND YOU · ${phrase.tag}` : phrase.tag}
             </motion.span>
 
             {/* 4 Corner Figma Resize Handles */}
@@ -909,13 +909,13 @@ const FigmaEditorialTextStage: React.FC<{
           </motion.div>
         )}
 
-        {/* Stacked 2-Row Editorial Lockup: Giant Fixed Blue "FIND" + Clean Single-Line Rotating Yellow Phrase */}
+        {/* Stacked 2-Row Editorial Lockup: Giant Fixed Blue "FIND YOU" + Clean Single-Line Rotating Yellow Phrase */}
         <div className="relative z-20 flex flex-col items-center md:items-start gap-6 sm:gap-7 lg:gap-8">
           <span
             ref={findRef}
-            className="inline-block font-display text-[54px] sm:text-[66px] md:text-[68px] lg:text-[84px] xl:text-[94px] font-black uppercase leading-[0.82] tracking-[-0.04em] text-[#60A5FA] drop-shadow-[0_4px_24px_rgba(96,165,250,0.34)]"
+            className="inline-block font-display text-[48px] sm:text-[60px] md:text-[62px] lg:text-[78px] xl:text-[88px] font-black uppercase leading-[0.82] tracking-[-0.04em] text-[#60A5FA] drop-shadow-[0_4px_24px_rgba(96,165,250,0.34)] whitespace-nowrap"
           >
-            FIND
+            FIND YOU
           </span>
 
           <div className="relative w-full overflow-hidden py-[4px]">

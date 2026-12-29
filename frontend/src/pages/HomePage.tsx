@@ -58,48 +58,57 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
 
   return (
     <div className="relative min-h-dvh flex flex-col overflow-x-clip">
-      {/* Full-Width Top Navigation Bar with Centered youFinder Logo */}
-      <header className="relative z-20 mx-auto grid w-full max-w-[1400px] grid-cols-[44px_1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 sm:px-6 lg:px-8 pt-safe pb-2.5 sm:pb-3">
-        {/* Left spacer to keep logo dead-center */}
-        <div aria-hidden="true" />
+      {/* Full-Width Top Navigation Bar with Centered youFinder Logo & Organised Campus Tagline */}
+      <header className="relative z-20 mx-auto flex w-full max-w-[1400px] flex-col gap-2 px-3 sm:px-6 lg:px-8 pt-safe pb-2.5 sm:pb-3">
+        <div className="grid w-full grid-cols-[44px_1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-2">
+          {/* Left spacer to keep logo dead-center */}
+          <div aria-hidden="true" />
 
-        {/* Centered youFinder Brand Pill */}
-        <div className="flex justify-center">
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.03, y: -1 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={() => onNavigate("/")}
-            className="inline-flex min-h-[44px] sm:min-h-[48px] items-center gap-2 sm:gap-2.5 rounded-2xl border-[2px] border-ink bg-[#FFFDF7] px-2.5 sm:px-3.5 py-1.5 text-left shadow-[3px_3px_0_#18181B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-          >
-            <BrandMark className="h-8 w-8 sm:h-10 sm:w-10 shrink-0 rounded-xl shadow-[2px_2px_0_#18181B]" />
-            <div className="min-w-0 leading-none pr-0.5 sm:pr-1">
-              <span className="flex items-baseline font-display text-lg sm:text-[22px] font-black tracking-tight text-ink">
-                <span>you</span>
-                <span className="ml-[1px] rounded-md bg-[#FFE047] px-1.5 py-[1px] text-ink border-[1.25px] border-ink/90 shadow-[1.5px_1.5px_0_#18181B]">
-                  Finder
+          {/* Centered youFinder Brand Pill */}
+          <div className="flex justify-center">
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.03, y: -1 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={() => onNavigate("/")}
+              className="inline-flex min-h-[44px] sm:min-h-[48px] items-center gap-2 sm:gap-2.5 rounded-2xl border-[2px] border-ink bg-[#FFFDF7] px-2.5 sm:px-3.5 py-1.5 text-left shadow-[3px_3px_0_#18181B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+            >
+              <BrandMark className="h-8 w-8 sm:h-10 sm:w-10 shrink-0 rounded-xl shadow-[2px_2px_0_#18181B]" />
+              <div className="min-w-0 leading-none pr-0.5 sm:pr-1">
+                <span className="flex items-baseline font-display text-lg sm:text-[22px] font-black tracking-tight text-ink">
+                  <span>you</span>
+                  <span className="ml-[1px] rounded-md bg-[#FFE047] px-1.5 py-[1px] text-ink border-[1.25px] border-ink/90 shadow-[1.5px_1.5px_0_#18181B]">
+                    Finder
+                  </span>
                 </span>
-              </span>
-              <span className="mt-0.5 sm:mt-1 block text-[9.5px] sm:text-[11px] font-bold tracking-wide text-muted">
-                BITSoM Campus Snaps
-              </span>
-            </div>
-          </motion.button>
+                <span className="mt-0.5 sm:mt-1 block text-[9.5px] sm:text-[11px] font-bold tracking-wide text-muted">
+                  BITSoM Campus Snaps
+                </span>
+              </div>
+            </motion.button>
+          </div>
+
+          {/* Right-aligned Admin button */}
+          <div className="flex justify-end">
+            <Button
+              variant="soft"
+              size="sm"
+              onClick={() => onNavigate("/admin")}
+              className="px-2.5 sm:px-3"
+              aria-label="Open Admin"
+            >
+              <Lock className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
+              <span className="hidden sm:inline">Admin</span>
+            </Button>
+          </div>
         </div>
 
-        {/* Right-aligned Admin button */}
-        <div className="flex justify-end">
-          <Button
-            variant="soft"
-            size="sm"
-            onClick={() => onNavigate("/admin")}
-            className="px-2.5 sm:px-3"
-            aria-label="Open Admin"
-          >
-            <Lock className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
-            <span className="hidden sm:inline">Admin</span>
-          </Button>
-        </div>
+        <p className="mx-auto max-w-[680px] text-center">
+          <span className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-ink bg-[#FFFDF7] px-3 sm:px-4 py-1 text-[11px] sm:text-xs font-bold text-ink shadow-[2px_2px_0_#18181B]">
+            <Sparkles className="h-3 w-3 shrink-0 text-[#E85D04]" />
+            <span>An easy, organised way to find all campus event pictures in one place</span>
+          </span>
+        </p>
       </header>
 
       {/* Full-Screen Edge-to-Edge Hero (Mobile + Desktop) */}

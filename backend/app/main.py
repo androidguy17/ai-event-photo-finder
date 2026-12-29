@@ -474,6 +474,25 @@ def create_app(
                 detail="Could not fetch the full-resolution photo right now.",
             ) from exc
 
+        if inline and media_type in {"image/heic", "image/heif", "image/tiff"}:
+            # Convert HEIC/HEIF/TIFF originals to high-quality JPEG for inline browser lightbox display
+            def _to_inline_jpeg(raw: bytes) -> bytes:
+                from PIL import Image, ImageOps
+                from app.face_engine import register_heif_support
+
+                register_heif_support()
+                with Image.open(BytesIO(raw)) as pil_img:
+                    pil_img = ImageOps.exif_transpose(pil_img).convert("RGB")
+                    buf = BytesIO()
+                    pil_img.save(buf, format="JPEG", quality=92, optimize=True)
+                    return buf.getvalue()
+
+            try:
+                img_bytes = await asyncio.to_thread(_to_inline_jpeg, img_bytes)
+                media_type = "image/jpeg"
+            except Exception as exc:
+                logger.warning("Could not convert inline %s photo %s to JPEG: %s", media_type, photo_id, exc)
+
         if not inline:
             visitor_hash, device_type = _extract_visitor_info(request, app_cfg.session_secret)
             db.record_analytics_event(

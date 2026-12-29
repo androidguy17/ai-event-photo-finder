@@ -125,7 +125,11 @@ USERDATA
 sed -i "s|__PW_B64__|${PW_B64}|g" "$UD"
 unset PW_B64
 
-echo "[4/5] Launching Always Free VM (2 OCPU, 12 GB RAM)..."
+OCPUS="${OCPUS:-2}"
+MEMORY_GB="${MEMORY_GB:-12}"
+SHAPE_CONFIG="{\"ocpus\":${OCPUS},\"memoryInGBs\":${MEMORY_GB}}"
+
+echo "[4/5] Launching Always Free VM (${OCPUS} OCPU, ${MEMORY_GB} GB RAM)..."
 ATTEMPT=0
 INST_ID=""
 while true; do
@@ -135,7 +139,7 @@ while true; do
       --availability-domain "$AD" \
       --compartment-id "$COMP" \
       --shape "VM.Standard.A1.Flex" \
-      --shape-config '{"ocpus":2,"memoryInGBs":12}' \
+      --shape-config "$SHAPE_CONFIG" \
       --image-id "$IMAGE_ID" \
       --subnet-id "$SUBNET_ID" \
       --assign-public-ip true \
@@ -147,9 +151,8 @@ while true; do
     rm -f "$ERR_FILE"
     break
   fi
-  ERR_MSG="$(cat "$ERR_FILE")"
-  rm -f "$ERR_FILE"
-  if echo "$ERR_MSG" | grep -qi "Out of host capacity"; then
+  if grep -qi "Out of host capacity" "$ERR_FILE"; then
+    rm -f "$ERR_FILE"
     if [ "$RETRY_MODE" = "true" ]; then
       echo "  [Attempt $ATTEMPT] Out of host capacity in $AD — retrying in 60s... (Ctrl+C to stop)"
       sleep 60
@@ -157,13 +160,23 @@ while true; do
     else
       echo ""
       echo "Oracle $AD is temporarily out of free ARM capacity."
-      echo "Run with --retry to keep checking automatically every 60 seconds:"
-      echo "  bash deploy.sh --retry"
+      echo "Options:"
+      echo "  1) Auto-retry every 60s:            bash deploy.sh --retry"
+      echo "  2) Try smaller (1 OCPU / 6 GB RAM): OCPUS=1 MEMORY_GB=6 bash deploy.sh --retry"
       exit 2
     fi
   fi
+  if grep -qi "TooManyRequests" "$ERR_FILE"; then
+    rm -f "$ERR_FILE"
+    if [ "$RETRY_MODE" = "true" ]; then
+      echo "  [Attempt $ATTEMPT] Rate limited by Oracle — backing off 120s..."
+      sleep 120
+      continue
+    fi
+  fi
   echo "ERROR launching instance:"
-  echo "$ERR_MSG"
+  cat "$ERR_FILE"
+  rm -f "$ERR_FILE"
   exit 1
 done
 

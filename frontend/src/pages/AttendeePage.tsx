@@ -38,6 +38,7 @@ import {
 import { BrandMark } from "../components/BrandMark";
 import { PhotoModal } from "../components/PhotoModal";
 import { SelfieUploader, type SelfieItem } from "../components/SelfieUploader";
+import { ShareFooter } from "../components/ShareFooter";
 import { ThresholdSlider } from "../components/ThresholdSlider";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -840,6 +841,10 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
             )}
           </section>
         )}
+
+        <div className="pt-4 pb-2">
+          <ShareFooter eventTitle={event.title} />
+        </div>
       </main>
 
       {/* 2-Button Sticky Bottom Action Bar: Save to Gallery (No ZIP) + Download ZIP + Live ETA Progress */}
@@ -871,14 +876,26 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
                     bulkProgress.bytesLoaded * 1.15,
                     bulkProgress.total * 9 * 1024 * 1024
                   );
-                  if (bulkProgress.bytesLoaded > 0) {
-                    percent = Math.min(95, Math.max(6, Math.round((bulkProgress.bytesLoaded / estTotalBytes) * 100)));
+                  const hasRealThroughput =
+                    bulkProgress.bytesLoaded >= 512 * 1024 && elapsedSec >= 1.5;
+                  if (hasRealThroughput) {
                     const bytesPerSec = bulkProgress.bytesLoaded / elapsedSec;
-                    const remSec = Math.max(1, (estTotalBytes - bulkProgress.bytesLoaded) / Math.max(bytesPerSec, 1));
-                    etaText = formatEta(remSec);
+                    percent = Math.min(
+                      95,
+                      Math.max(4, Math.round((bulkProgress.bytesLoaded / estTotalBytes) * 100))
+                    );
+                    if (bytesPerSec >= 50 * 1024) {
+                      const remSec = Math.max(
+                        1,
+                        (estTotalBytes - bulkProgress.bytesLoaded) / bytesPerSec
+                      );
+                      etaText = remSec > 3600 ? "Estimating..." : formatEta(remSec);
+                    } else {
+                      etaText = "Estimating...";
+                    }
                   } else {
                     percent = 0;
-                    etaText = formatEta(Math.max(2, bulkProgress.total * 2 - elapsedSec));
+                    etaText = "Starting...";
                   }
                   statusLabel = `Packing ${bulkProgress.total} photo${bulkProgress.total === 1 ? "" : "s"} into ZIP`;
                 }

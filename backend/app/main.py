@@ -7,6 +7,9 @@ import hashlib
 import logging
 import math
 import os
+import re
+import secrets
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -752,6 +755,177 @@ def create_app(
         finally:
             dest.unlink(missing_ok=True)
             await file.close()
+
+    _UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+    _CHUNK_SIZE_BYTES = 10 * 1024 * 1024  # 10 MiB (safely below Cloud Run's 32 MiB request cap)
+    _MAX_SINGLE_CHUNK_BYTES = 20 * 1024 * 1024
+
+    def _validate_upload_id(upload_id: str) -> str:
+        if not _UPLOAD_ID_RE.match(upload_id or ""):
+            raise HTTPException(status_code=400, detail="Invalid upload_id.")
+        return upload_id
+
+    def _chunk_dir(upload_id: str) -> Path:
+        return Path(tempfile.gettempdir()) / f"epf_chunk_{upload_id}"
+
+    def _gcs_chunk_obj(upload_id: str, index: int) -> str:
+        return f"_tmp_imports/{upload_id}/part_{index:05d}"
+
+    async def _cleanup_upload_chunks(upload_id: str, total_chunks: int) -> None:
+        if gcs_sync is not None and gcs_sync.enabled:
+            for idx in range(max(0, total_chunks)):
+                await asyncio.to_thread(
+                    gcs_sync.delete_temp_object, _gcs_chunk_obj(upload_id, idx)
+                )
+        else:
+            shutil.rmtree(_chunk_dir(upload_id), ignore_errors=True)
+
+    @app.post(
+        "/api/admin/events/import/init",
+        dependencies=[Depends(require_admin)],
+    )
+    async def admin_import_event_init(request: Request) -> dict[str, Any]:
+        max_bytes = app_cfg.max_bundle_upload_mb * 1024 * 1024
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        total_size = int(body.get("total_size", 0) or 0) if isinstance(body, dict) else 0
+        if total_size > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Event bundle exceeds {app_cfg.max_bundle_upload_mb} MB limit.",
+            )
+        upload_id = secrets.token_hex(16)
+        if not (gcs_sync is not None and gcs_sync.enabled):
+            _chunk_dir(upload_id).mkdir(parents=True, exist_ok=True)
+        return {
+            "upload_id": upload_id,
+            "chunk_size_bytes": _CHUNK_SIZE_BYTES,
+            "max_bytes": max_bytes,
+        }
+
+    @app.put(
+        "/api/admin/events/import/{upload_id}/chunk",
+        dependencies=[Depends(require_admin)],
+    )
+    async def admin_import_event_chunk(
+        upload_id: str,
+        request: Request,
+        index: int = Query(..., ge=0, le=512),
+    ) -> dict[str, Any]:
+        _validate_upload_id(upload_id)
+        data = await request.body()
+        if not data:
+            raise HTTPException(status_code=400, detail="Empty upload chunk.")
+        if len(data) > _MAX_SINGLE_CHUNK_BYTES:
+            raise HTTPException(status_code=413, detail="Single chunk exceeds 20 MB limit.")
+
+        if gcs_sync is not None and gcs_sync.enabled:
+            await asyncio.to_thread(
+                gcs_sync.upload_temp_object,
+                _gcs_chunk_obj(upload_id, index),
+                data,
+            )
+        else:
+            cdir = _chunk_dir(upload_id)
+            cdir.mkdir(parents=True, exist_ok=True)
+            (cdir / f"part_{index:05d}").write_bytes(data)
+
+        return {"ok": True, "index": index, "bytes": len(data)}
+
+    @app.post(
+        "/api/admin/events/import/{upload_id}/complete",
+        dependencies=[Depends(require_admin)],
+        status_code=201,
+    )
+    async def admin_import_event_complete(
+        upload_id: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        _validate_upload_id(upload_id)
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="Invalid JSON body.")
+
+        total_chunks = int(body.get("total_chunks", 0) or 0)
+        if total_chunks < 1 or total_chunks > 512:
+            raise HTTPException(status_code=400, detail="total_chunks must be between 1 and 512.")
+
+        slug_raw = body.get("slug_override")
+        slug_override = str(slug_raw).strip() if isinstance(slug_raw, str) and slug_raw.strip() else None
+        replace_existing = bool(body.get("replace_existing", False))
+
+        fd, tmp_name = tempfile.mkstemp(prefix="epf_bundle_", suffix=".zip")
+        os.close(fd)
+        dest = Path(tmp_name)
+        max_bytes = app_cfg.max_bundle_upload_mb * 1024 * 1024
+        written = 0
+
+        try:
+            with dest.open("wb") as out:
+                for idx in range(total_chunks):
+                    if gcs_sync is not None and gcs_sync.enabled:
+                        try:
+                            chunk_bytes = await asyncio.to_thread(
+                                gcs_sync.download_temp_object,
+                                _gcs_chunk_obj(upload_id, idx),
+                            )
+                        except FileNotFoundError as exc:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Missing upload chunk {idx + 1} of {total_chunks}.",
+                            ) from exc
+                    else:
+                        part_path = _chunk_dir(upload_id) / f"part_{idx:05d}"
+                        if not part_path.exists():
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Missing upload chunk {idx + 1} of {total_chunks}.",
+                            )
+                        chunk_bytes = part_path.read_bytes()
+
+                    written += len(chunk_bytes)
+                    if written > max_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"Event bundle exceeds {app_cfg.max_bundle_upload_mb} MB limit.",
+                        )
+                    out.write(chunk_bytes)
+
+            imported = await asyncio.to_thread(
+                import_event_bundle,
+                db,
+                dest,
+                expected_model=app_cfg.insightface_model,
+                max_total_uncompressed_bytes=max_bytes * 2,
+                slug_override=slug_override,
+                replace_existing=replace_existing,
+            )
+            await _sync_db_to_gcs()
+            return {"event": imported}
+        except BundleSlugConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except BundleValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            dest.unlink(missing_ok=True)
+            await _cleanup_upload_chunks(upload_id, total_chunks)
+
+    @app.delete(
+        "/api/admin/events/import/{upload_id}",
+        dependencies=[Depends(require_admin)],
+    )
+    async def admin_import_event_abort(
+        upload_id: str,
+        total_chunks: int = Query(default=0, ge=0, le=512),
+    ) -> dict[str, Any]:
+        _validate_upload_id(upload_id)
+        await _cleanup_upload_chunks(upload_id, total_chunks)
+        return {"ok": True}
 
     # ------------------------------------------------------------------
     # Admin Indexing & Live SSE Progress

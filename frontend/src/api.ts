@@ -698,25 +698,115 @@ export async function adminExportEventBundle(eventId: number, slug: string): Pro
   return filename;
 }
 
+export interface BundleImportProgress {
+  phase: "uploading" | "importing";
+  percent: number;
+  chunk: number;
+  totalChunks: number;
+}
+
+const SINGLE_SHOT_BUNDLE_LIMIT = 10 * 1024 * 1024; // 10 MiB; above this, upload in chunks to stay well under Cloud Run's 32 MiB cap
+
 export async function adminImportEventBundle(payload: {
   file: File;
   slugOverride?: string;
   replaceExisting?: boolean;
+  onProgress?: (progress: BundleImportProgress) => void;
 }): Promise<AdminEvent> {
-  const form = new FormData();
-  form.append("file", payload.file);
-  if (payload.slugOverride) {
-    form.append("slug_override", payload.slugOverride);
+  if (payload.file.size <= SINGLE_SHOT_BUNDLE_LIMIT) {
+    payload.onProgress?.({ phase: "importing", percent: 100, chunk: 1, totalChunks: 1 });
+    const form = new FormData();
+    form.append("file", payload.file);
+    if (payload.slugOverride) {
+      form.append("slug_override", payload.slugOverride);
+    }
+    form.append("replace_existing", String(Boolean(payload.replaceExisting)));
+    const data = await handleJson<{ event: AdminEvent }>(
+      await fetch("/api/admin/events/import", {
+        method: "POST",
+        credentials: "include",
+        body: form,
+      })
+    );
+    return data.event;
   }
-  form.append("replace_existing", String(Boolean(payload.replaceExisting)));
-  const data = await handleJson<{ event: AdminEvent }>(
-    await fetch("/api/admin/events/import", {
+
+  // Chunked upload for large bundles (> 10 MiB) so Cloud Run never rejects with 413
+  const initData = await handleJson<{
+    upload_id: string;
+    chunk_size_bytes: number;
+  }>(
+    await fetch("/api/admin/events/import/init", {
       method: "POST",
       credentials: "include",
-      body: form,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ total_size: payload.file.size }),
     })
   );
-  return data.event;
+
+  const chunkSize = Math.max(1024 * 1024, Math.min(initData.chunk_size_bytes || SINGLE_SHOT_BUNDLE_LIMIT, 15 * 1024 * 1024));
+  const totalChunks = Math.ceil(payload.file.size / chunkSize);
+  let uploadedChunks = 0;
+
+  try {
+    for (let idx = 0; idx < totalChunks; idx += 1) {
+      const start = idx * chunkSize;
+      const end = Math.min(payload.file.size, start + chunkSize);
+      const slice = payload.file.slice(start, end);
+
+      payload.onProgress?.({
+        phase: "uploading",
+        percent: Math.round((idx / totalChunks) * 100),
+        chunk: idx + 1,
+        totalChunks,
+      });
+
+      await handleJson<{ ok: boolean }>(
+        await fetch(
+          `/api/admin/events/import/${encodeURIComponent(initData.upload_id)}/chunk?index=${idx}`,
+          {
+            method: "PUT",
+            credentials: "include",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: slice,
+          }
+        )
+      );
+      uploadedChunks = idx + 1;
+    }
+
+    payload.onProgress?.({
+      phase: "importing",
+      percent: 100,
+      chunk: totalChunks,
+      totalChunks,
+    });
+
+    const data = await handleJson<{ event: AdminEvent }>(
+      await fetch(
+        `/api/admin/events/import/${encodeURIComponent(initData.upload_id)}/complete`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            total_chunks: totalChunks,
+            slug_override: payload.slugOverride || undefined,
+            replace_existing: Boolean(payload.replaceExisting),
+          }),
+        }
+      )
+    );
+    return data.event;
+  } catch (err) {
+    if (uploadedChunks > 0) {
+      fetch(
+        `/api/admin/events/import/${encodeURIComponent(initData.upload_id)}?total_chunks=${uploadedChunks}`,
+        { method: "DELETE", credentials: "include" }
+      ).catch(() => undefined);
+    }
+    throw err;
+  }
 }
 
 export async function adminStartIndex(

@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { BrandMark } from "../components/BrandMark";
 import { MotionBackdrop } from "../components/MotionBackdrop";
+import { ShareFooter } from "../components/ShareFooter";
 import { SnapPipelineHero } from "../components/SnapPipelineHero";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -266,12 +267,8 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
             sweeps across in full glory on both mobile and desktop before the footer */}
         <div aria-hidden="true" className="min-h-[140px] sm:min-h-[220px] flex-1" />
 
-        {/* Micro Footer Bar */}
-        <footer className="flex flex-col items-center gap-3 px-1 pt-1 pb-safe">
-          <p className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-ink bg-surface px-3.5 py-1 font-display text-xs font-extrabold tracking-tight text-ink shadow-brutal-xs">
-            Made by Varun
-          </p>
-        </footer>
+        {/* Share to WhatsApp + App Link Footer */}
+        <ShareFooter />
         </main>
       </div>
     </div>

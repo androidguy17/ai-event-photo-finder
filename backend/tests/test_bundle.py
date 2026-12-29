@@ -297,3 +297,45 @@ def test_import_rejects_unsafe_and_corrupt_bundles(tmp_path: Path):
         )
         assert r3.status_code == 400
         assert "NaN" in r3.json()["detail"]
+
+
+def test_chunked_bundle_import_roundtrip(tmp_path: Path):
+    bundle_bytes = _make_source_app_and_export(tmp_path)
+    cloud_app = _make_cloud_app(tmp_path)
+
+    with TestClient(cloud_app) as client:
+        # Unauthenticated init must be blocked
+        assert client.post("/api/admin/events/import/init", json={"total_size": len(bundle_bytes)}).status_code == 401
+
+        assert client.post("/api/admin/login", json={"password": "cloud-password"}).status_code == 200
+
+        init_res = client.post("/api/admin/events/import/init", json={"total_size": len(bundle_bytes)})
+        assert init_res.status_code == 200
+        upload_id = init_res.json()["upload_id"]
+
+        # Split bundle into 3 tiny chunks and upload sequentially
+        part_len = max(1, (len(bundle_bytes) + 2) // 3)
+        parts = [bundle_bytes[i : i + part_len] for i in range(0, len(bundle_bytes), part_len)]
+        for idx, chunk in enumerate(parts):
+            put_res = client.put(
+                f"/api/admin/events/import/{upload_id}/chunk",
+                params={"index": idx},
+                content=chunk,
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            assert put_res.status_code == 200
+            assert put_res.json()["bytes"] == len(chunk)
+
+        complete_res = client.post(
+            f"/api/admin/events/import/{upload_id}/complete",
+            json={
+                "total_chunks": len(parts),
+                "slug_override": "ganesh-chunked",
+                "replace_existing": False,
+            },
+        )
+        assert complete_res.status_code == 201
+        ev = complete_res.json()["event"]
+        assert ev["slug"] == "ganesh-chunked"
+        assert ev["photo_count"] == 2
+        assert ev["face_count"] == 2

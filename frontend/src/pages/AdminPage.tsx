@@ -460,6 +460,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
     file: File;
     slugOverride: string;
     replaceExisting: boolean;
+    onProgress?: (progress: {
+      phase: "uploading" | "importing";
+      percent: number;
+      chunk: number;
+      totalChunks: number;
+    }) => void;
   }) => {
     try {
       const imported = await adminImportEventBundle(payload);

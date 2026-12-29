@@ -20,6 +20,12 @@ interface ImportEventDialogProps {
     file: File;
     slugOverride: string;
     replaceExisting: boolean;
+    onProgress?: (progress: {
+      phase: "uploading" | "importing";
+      percent: number;
+      chunk: number;
+      totalChunks: number;
+    }) => void;
   }) => Promise<void>;
 }
 
@@ -34,11 +40,13 @@ export const ImportEventDialog: React.FC<ImportEventDialogProps> = ({
   const [slugOverride, setSlugOverride] = useState("");
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [progressText, setProgressText] = useState("Importing…");
 
   const reset = () => {
     setFile(null);
     setSlugOverride("");
     setReplaceExisting(false);
+    setProgressText("Importing…");
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -46,12 +54,25 @@ export const ImportEventDialog: React.FC<ImportEventDialogProps> = ({
     e.preventDefault();
     if (!file) return;
     setSubmitting(true);
+    setProgressText("Starting upload…");
     try {
-      await onImport({ file, slugOverride: slugOverride.trim(), replaceExisting });
+      await onImport({
+        file,
+        slugOverride: slugOverride.trim(),
+        replaceExisting,
+        onProgress: (p) => {
+          if (p.phase === "uploading") {
+            setProgressText(`Uploading ${p.chunk}/${p.totalChunks} (${p.percent}%)…`);
+          } else {
+            setProgressText("Importing & syncing DB…");
+          }
+        },
+      });
       reset();
       onOpenChange(false);
     } finally {
       setSubmitting(false);
+      setProgressText("Importing…");
     }
   };
 
@@ -160,7 +181,7 @@ export const ImportEventDialog: React.FC<ImportEventDialogProps> = ({
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Importing…
+                  {progressText}
                 </>
               ) : (
                 <>

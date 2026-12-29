@@ -63,7 +63,7 @@ def _create_sqlite_snapshot(db_path: Path, dest_path: Path) -> None:
 class GcsDatabaseSync:
     """Lightweight GCS sync manager safe for concurrent FastAPI requests."""
 
-    def __init__(self, gcs_uri: str, db_path: Path, *, timeout: float = 60.0) -> None:
+    def __init__(self, gcs_uri: str, db_path: Path, *, timeout: float = 180.0) -> None:
         self.enabled = bool((gcs_uri or "").strip())
         self.gcs_uri = (gcs_uri or "").strip()
         self.db_path = Path(db_path)
@@ -173,3 +173,50 @@ class GcsDatabaseSync:
                 return False
             finally:
                 snap_path.unlink(missing_ok=True)
+
+    def upload_temp_object(self, object_name: str, data: bytes) -> None:
+        """Upload a temporary binary object (e.g. a bundle upload chunk) to the GCS bucket."""
+        if not self.enabled:
+            raise RuntimeError("GCS sync is not enabled.")
+        token = self._get_access_token()
+        url = (
+            f"{_GCS_JSON_API}/upload/storage/v1/b/{self.bucket}/o"
+            f"?uploadType=media&name={quote(object_name, safe='')}"
+        )
+        with httpx.Client(timeout=self.timeout) as client:
+            resp = client.post(
+                url,
+                content=data,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/octet-stream",
+                },
+            )
+            resp.raise_for_status()
+
+    def download_temp_object(self, object_name: str) -> bytes:
+        """Download a previously uploaded temporary binary object from GCS."""
+        if not self.enabled:
+            raise RuntimeError("GCS sync is not enabled.")
+        token = self._get_access_token()
+        url = f"{_GCS_JSON_API}/storage/v1/b/{self.bucket}/o/{quote(object_name, safe='')}?alt=media"
+        with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
+            resp = client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            raise FileNotFoundError(f"Temp upload part not found: {object_name}")
+        resp.raise_for_status()
+        return resp.content
+
+    def delete_temp_object(self, object_name: str) -> None:
+        """Best-effort delete of a temporary object in GCS (ignores 404)."""
+        if not self.enabled:
+            return
+        try:
+            token = self._get_access_token()
+            url = f"{_GCS_JSON_API}/storage/v1/b/{self.bucket}/o/{quote(object_name, safe='')}"
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.delete(url, headers={"Authorization": f"Bearer {token}"})
+            if resp.status_code not in (200, 204, 404):
+                logger.warning("Unexpected status %d deleting GCS temp object %s", resp.status_code, object_name)
+        except Exception as exc:
+            logger.warning("Could not delete GCS temp object %s: %s", object_name, exc)

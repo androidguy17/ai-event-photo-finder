@@ -339,3 +339,72 @@ def test_chunked_bundle_import_roundtrip(tmp_path: Path):
         assert ev["slug"] == "ganesh-chunked"
         assert ev["photo_count"] == 2
         assert ev["face_count"] == 2
+
+
+def test_export_all_and_import_all_workspace_bundle(tmp_path: Path):
+    src_cfg = Settings(
+        data_dir=tmp_path / "ws_mac",
+        frontend_dist=tmp_path / "no_dist",
+        admin_password="mac-password",
+        session_secret="mac-secret",
+        insightface_model="buffalo_l",
+    )
+    src_app = create_app(cfg=src_cfg, face_engine=FakeFaceEngine())
+    db = src_app.state.db
+    eng = src_app.state.face_engine
+    f1, _, _ = eng.extract_faces_from_bytes(make_jpeg_bytes((42, 80, 120)), 0.5)
+    f2, _, _ = eng.extract_faces_from_bytes(make_jpeg_bytes((90, 80, 120)), 0.5)
+
+    ev1 = db.create_event(slug="filmy-shaam", title="Filmy Shaam", emoji="🎬", ingestion_mode="playwright_sso")
+    ev2 = db.create_event(slug="open-mic", title="Open Mic", emoji="🎤", ingestion_mode="playwright_sso")
+    db.save_indexed_photo(
+        event_id=ev1["id"],
+        source_key="k1",
+        filename="a.jpg",
+        source_url="https://bitsom-my.sharepoint.com/a.jpg",
+        open_url="https://bitsom-my.sharepoint.com/a.jpg",
+        source_type="http",
+        source_meta={},
+        thumbnail_webp=b"RIFF\x10\x00\x00\x00WEBPVP8 a",
+        width=800,
+        height=600,
+        faces=[{"embedding": f1[0].embedding, "det_score": 0.9, "bbox": [1, 2, 3, 4]}],
+    )
+    db.save_indexed_photo(
+        event_id=ev2["id"],
+        source_key="k2",
+        filename="b.jpg",
+        source_url="https://bitsom-my.sharepoint.com/b.jpg",
+        open_url="https://bitsom-my.sharepoint.com/b.jpg",
+        source_type="http",
+        source_meta={},
+        thumbnail_webp=b"RIFF\x10\x00\x00\x00WEBPVP8 b",
+        width=800,
+        height=600,
+        faces=[{"embedding": f2[0].embedding, "det_score": 0.88, "bbox": [1, 2, 3, 4]}],
+    )
+
+    with TestClient(src_app) as mac_client:
+        assert mac_client.post("/api/admin/login", json={"password": "mac-password"}).status_code == 200
+        exp_res = mac_client.get("/api/admin/events/export-all")
+        assert exp_res.status_code == 200
+        all_zip = exp_res.content
+
+    cloud_app = _make_cloud_app(tmp_path)
+    with TestClient(cloud_app) as cloud_client:
+        assert cloud_client.post("/api/admin/login", json={"password": "cloud-password"}).status_code == 200
+        imp = cloud_client.post(
+            "/api/admin/events/import",
+            data={"replace_existing": "true"},
+            files={"file": ("youfinder-all-events.framefind-all.zip", all_zip, "application/zip")},
+        )
+        assert imp.status_code == 201
+        body = imp.json()
+        assert body["imported_count"] == 2
+        slugs = {e["slug"] for e in body["events"]}
+        assert slugs == {"filmy-shaam", "open-mic"}
+        by_slug = {e["slug"]: e for e in body["events"]}
+        assert by_slug["filmy-shaam"]["emoji"] == "🎬"
+        assert by_slug["open-mic"]["emoji"] == "🎤"
+        assert by_slug["filmy-shaam"]["photo_count"] == 1
+        assert by_slug["open-mic"]["photo_count"] == 1

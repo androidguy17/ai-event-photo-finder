@@ -134,7 +134,7 @@ class Settings:
         default_factory=lambda: int(os.getenv("MAX_ZIP_UPLOAD_MB", "1024"))
     )
     max_bundle_upload_mb: int = field(
-        default_factory=lambda: int(os.getenv("MAX_BUNDLE_UPLOAD_MB", "512"))
+        default_factory=lambda: int(os.getenv("MAX_BUNDLE_UPLOAD_MB", "1024"))
     )
     max_selfie_upload_mb: int = field(
         default_factory=lambda: int(os.getenv("MAX_SELFIE_UPLOAD_MB", "15"))

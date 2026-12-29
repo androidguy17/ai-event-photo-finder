@@ -713,11 +713,44 @@ export async function adminExportEventBundle(eventId: number, slug: string): Pro
   return filename;
 }
 
+export async function adminExportAllEventsBundle(): Promise<string> {
+  const resp = await fetch("/api/admin/events/export-all", {
+    credentials: "include",
+  });
+  if (!resp.ok) {
+    let msg = `Export failed (${resp.status})`;
+    try {
+      const data = await resp.json();
+      if (data?.detail) msg = data.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  const blob = await resp.blob();
+  const filename = "youfinder-all-events.framefind-all.zip";
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return filename;
+}
+
 export interface BundleImportProgress {
   phase: "uploading" | "importing";
   percent: number;
   chunk: number;
   totalChunks: number;
+}
+
+export interface BundleImportResult {
+  event: AdminEvent;
+  events: AdminEvent[];
+  imported_count: number;
 }
 
 const SINGLE_SHOT_BUNDLE_LIMIT = 10 * 1024 * 1024; // 10 MiB; above this, upload in chunks to stay well under Cloud Run's 32 MiB cap
@@ -727,7 +760,7 @@ export async function adminImportEventBundle(payload: {
   slugOverride?: string;
   replaceExisting?: boolean;
   onProgress?: (progress: BundleImportProgress) => void;
-}): Promise<AdminEvent> {
+}): Promise<BundleImportResult> {
   if (payload.file.size <= SINGLE_SHOT_BUNDLE_LIMIT) {
     payload.onProgress?.({ phase: "importing", percent: 100, chunk: 1, totalChunks: 1 });
     const form = new FormData();
@@ -736,14 +769,23 @@ export async function adminImportEventBundle(payload: {
       form.append("slug_override", payload.slugOverride);
     }
     form.append("replace_existing", String(Boolean(payload.replaceExisting)));
-    const data = await handleJson<{ event: AdminEvent }>(
+    const data = await handleJson<{
+      event: AdminEvent;
+      events?: AdminEvent[];
+      imported_count?: number;
+    }>(
       await fetch("/api/admin/events/import", {
         method: "POST",
         credentials: "include",
         body: form,
       })
     );
-    return data.event;
+    const events = data.events && data.events.length > 0 ? data.events : [data.event];
+    return {
+      event: data.event,
+      events,
+      imported_count: data.imported_count ?? events.length,
+    };
   }
 
   // Chunked upload for large bundles (> 10 MiB) so Cloud Run never rejects with 413
@@ -797,7 +839,11 @@ export async function adminImportEventBundle(payload: {
       totalChunks,
     });
 
-    const data = await handleJson<{ event: AdminEvent }>(
+    const data = await handleJson<{
+      event: AdminEvent;
+      events?: AdminEvent[];
+      imported_count?: number;
+    }>(
       await fetch(
         `/api/admin/events/import/${encodeURIComponent(initData.upload_id)}/complete`,
         {
@@ -812,7 +858,12 @@ export async function adminImportEventBundle(payload: {
         }
       )
     );
-    return data.event;
+    const events = data.events && data.events.length > 0 ? data.events : [data.event];
+    return {
+      event: data.event,
+      events,
+      imported_count: data.imported_count ?? events.length,
+    };
   } catch (err) {
     if (uploadedChunks > 0) {
       fetch(

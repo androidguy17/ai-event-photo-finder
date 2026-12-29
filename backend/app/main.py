@@ -48,8 +48,11 @@ from app.auth import (
 from app.bundle import (
     BundleSlugConflictError,
     BundleValidationError,
+    export_all_events_bundle,
     export_event_bundle,
     import_event_bundle,
+    import_workspace_bundle,
+    is_workspace_bundle,
 )
 from app.config import (
     MATCH_THRESHOLD_PRESETS,
@@ -797,6 +800,33 @@ def create_app(
         await _sync_db_to_gcs()
         return {"deleted": deleted}
 
+    @app.get("/api/admin/events/export-all", dependencies=[Depends(require_admin)])
+    async def admin_export_all_events() -> FileResponse:
+        fd, tmp_name = tempfile.mkstemp(prefix="epf_export_all_", suffix=".zip")
+        os.close(fd)
+        dest = Path(tmp_name)
+        try:
+            await asyncio.to_thread(
+                export_all_events_bundle,
+                db,
+                app_cfg.insightface_model,
+                dest,
+            )
+        except ValueError as exc:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=500, detail=f"Failed to export events: {exc}") from exc
+
+        return FileResponse(
+            path=str(dest),
+            media_type="application/zip",
+            filename="youfinder-all-events.framefind-all.zip",
+            headers={"Cache-Control": "no-store"},
+            background=BackgroundTask(lambda p: p.unlink(missing_ok=True), dest),
+        )
+
     @app.get("/api/admin/events/{event_id}/export", dependencies=[Depends(require_admin)])
     async def admin_export_event(event_id: int) -> FileResponse:
         event = db.get_event_by_id(event_id)
@@ -852,17 +882,33 @@ def create_app(
                             detail=f"Event bundle exceeds {app_cfg.max_bundle_upload_mb} MB limit.",
                         )
                     out.write(chunk)
-            imported = await asyncio.to_thread(
-                import_event_bundle,
-                db,
-                dest,
-                expected_model=app_cfg.insightface_model,
-                max_total_uncompressed_bytes=max_bytes * 2,
-                slug_override=slug_override.strip() if slug_override and slug_override.strip() else None,
-                replace_existing=replace_existing,
-            )
+            def _run_import_archive() -> list[dict[str, Any]]:
+                if is_workspace_bundle(dest):
+                    return import_workspace_bundle(
+                        db,
+                        dest,
+                        expected_model=app_cfg.insightface_model,
+                        max_total_uncompressed_bytes=max_bytes * 4,
+                        replace_existing=replace_existing,
+                    )
+                return [
+                    import_event_bundle(
+                        db,
+                        dest,
+                        expected_model=app_cfg.insightface_model,
+                        max_total_uncompressed_bytes=max_bytes * 2,
+                        slug_override=slug_override.strip() if slug_override and slug_override.strip() else None,
+                        replace_existing=replace_existing,
+                    )
+                ]
+
+            imported_list = await asyncio.to_thread(_run_import_archive)
             await _sync_db_to_gcs()
-            return {"event": imported}
+            return {
+                "event": imported_list[0],
+                "events": imported_list,
+                "imported_count": len(imported_list),
+            }
         except BundleSlugConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except BundleValidationError as exc:
@@ -1011,17 +1057,33 @@ def create_app(
                         )
                     out.write(chunk_bytes)
 
-            imported = await asyncio.to_thread(
-                import_event_bundle,
-                db,
-                dest,
-                expected_model=app_cfg.insightface_model,
-                max_total_uncompressed_bytes=max_bytes * 2,
-                slug_override=slug_override,
-                replace_existing=replace_existing,
-            )
+            def _run_chunked_import() -> list[dict[str, Any]]:
+                if is_workspace_bundle(dest):
+                    return import_workspace_bundle(
+                        db,
+                        dest,
+                        expected_model=app_cfg.insightface_model,
+                        max_total_uncompressed_bytes=max_bytes * 4,
+                        replace_existing=replace_existing,
+                    )
+                return [
+                    import_event_bundle(
+                        db,
+                        dest,
+                        expected_model=app_cfg.insightface_model,
+                        max_total_uncompressed_bytes=max_bytes * 2,
+                        slug_override=slug_override,
+                        replace_existing=replace_existing,
+                    )
+                ]
+
+            imported_list = await asyncio.to_thread(_run_chunked_import)
             await _sync_db_to_gcs()
-            return {"event": imported}
+            return {
+                "event": imported_list[0],
+                "events": imported_list,
+                "imported_count": len(imported_list),
+            }
         except BundleSlugConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except BundleValidationError as exc:

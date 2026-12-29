@@ -10,7 +10,9 @@ Bundle format (v1):
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,8 @@ from app.models import SLUG_PATTERN
 
 BUNDLE_FORMAT = "framefind-event-bundle"
 BUNDLE_VERSION = 1
+WORKSPACE_BUNDLE_FORMAT = "framefind-workspace-bundle"
+WORKSPACE_BUNDLE_VERSION = 1
 EMBEDDING_DIM = 512
 
 MAX_MANIFEST_BYTES = 1 * 1024 * 1024
@@ -32,6 +36,7 @@ MAX_PHOTOS_PER_BUNDLE = 50_000
 MAX_FACES_PER_BUNDLE = (MAX_EMBEDDINGS_BYTES) // (EMBEDDING_DIM * 4)
 
 _SAFE_THUMB_RE = re.compile(r"^thumbs/\d+\.webp$")
+_SAFE_WORKSPACE_EVENT_RE = re.compile(r"^events/[a-z0-9][a-z0-9_-]{0,120}\.framefind\.zip$")
 _SENSITIVE_KEY_EXACT = {
     "session_id",
     "local_zip_path",
@@ -535,3 +540,138 @@ def import_event_bundle(
     result = db.get_event_by_id(event_id)
     assert result is not None
     return result
+
+
+def is_workspace_bundle(bundle_path: Path) -> bool:
+    """Return True if the .zip file is a multi-event workspace bundle (.framefind-all.zip)."""
+    try:
+        with zipfile.ZipFile(bundle_path, "r") as zf:
+            return "workspace.json" in zf.namelist()
+    except zipfile.BadZipFile:
+        return False
+
+
+def export_all_events_bundle(
+    db: Database,
+    insightface_model: str,
+    dest_path: Path,
+) -> dict[str, Any]:
+    """Export every event in the database (cookie-free) into one .framefind-all.zip archive."""
+    events = db.list_events(public_only=False)
+    if not events:
+        raise ValueError("No events available to export.")
+
+    exported_meta: list[dict[str, Any]] = []
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dest_path, "w", compression=zipfile.ZIP_STORED) as out_zf:
+        for ev in events:
+            fd, ev_tmp_name = tempfile.mkstemp(prefix="epf_ws_ev_", suffix=".zip")
+            os.close(fd)
+            ev_tmp = Path(ev_tmp_name)
+            try:
+                manifest = export_event_bundle(db, int(ev["id"]), insightface_model, ev_tmp)
+                safe_slug = re.sub(r"[^a-z0-9_-]", "-", str(ev["slug"]).lower()).strip("-") or f"event-{ev['id']}"
+                member_name = f"events/{safe_slug}.framefind.zip"
+                out_zf.write(ev_tmp, arcname=member_name, compress_type=zipfile.ZIP_STORED)
+                exported_meta.append(
+                    {
+                        "slug": ev["slug"],
+                        "title": ev["title"],
+                        "file": member_name,
+                        "photo_count": int(manifest["stats"]["photo_count"]),
+                        "face_count": int(manifest["stats"]["face_count"]),
+                    }
+                )
+            finally:
+                ev_tmp.unlink(missing_ok=True)
+
+        workspace_manifest = {
+            "format": WORKSPACE_BUNDLE_FORMAT,
+            "version": WORKSPACE_BUNDLE_VERSION,
+            "exported_at": utc_now_iso(),
+            "insightface_model": (insightface_model or "").strip(),
+            "event_count": len(exported_meta),
+            "events": exported_meta,
+        }
+        out_zf.writestr(
+            "workspace.json",
+            json.dumps(workspace_manifest, indent=2).encode("utf-8"),
+            compress_type=zipfile.ZIP_DEFLATED,
+        )
+
+    return workspace_manifest
+
+
+def import_workspace_bundle(
+    db: Database,
+    bundle_path: Path,
+    *,
+    expected_model: str,
+    max_total_uncompressed_bytes: int = 2048 * 1024 * 1024,
+    replace_existing: bool = True,
+) -> list[dict[str, Any]]:
+    """Validate and import every event contained in a .framefind-all.zip archive."""
+    if not zipfile.is_zipfile(bundle_path):
+        raise BundleValidationError("Uploaded file is not a valid ZIP archive.")
+
+    imported: list[dict[str, Any]] = []
+    with zipfile.ZipFile(bundle_path, "r") as zf:
+        raw_ws = _read_zip_member_limited(zf, "workspace.json", MAX_MANIFEST_BYTES)
+        try:
+            ws = json.loads(raw_ws.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise BundleValidationError("workspace.json is not valid UTF-8 JSON.") from exc
+
+        if not isinstance(ws, dict) or ws.get("format") != WORKSPACE_BUNDLE_FORMAT:
+            raise BundleValidationError("Not a valid FrameFind all-events workspace bundle.")
+        if ws.get("version") != WORKSPACE_BUNDLE_VERSION:
+            raise BundleValidationError(f"Unsupported workspace bundle version: {ws.get('version')!r}.")
+
+        ws_model = str(ws.get("insightface_model") or "").strip()
+        exp_model = (expected_model or "").strip()
+        if exp_model and ws_model and ws_model != exp_model:
+            raise BundleValidationError(
+                f"Model mismatch: bundle was indexed with '{ws_model}', "
+                f"but this server uses '{exp_model}'."
+            )
+
+        entries = ws.get("events")
+        if not isinstance(entries, list) or not entries:
+            raise BundleValidationError("Workspace bundle contains no events.")
+
+        per_event_limit = max(256 * 1024 * 1024, max_total_uncompressed_bytes)
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            member_name = str(entry.get("file") or "")
+            if not _SAFE_WORKSPACE_EVENT_RE.match(member_name):
+                raise BundleValidationError(f"Unsafe event archive path in workspace bundle: {member_name!r}")
+            try:
+                info = zf.getinfo(member_name)
+            except KeyError as exc:
+                raise BundleValidationError(f"Workspace bundle is missing '{member_name}'.") from exc
+            if info.file_size > per_event_limit:
+                raise BundleValidationError(f"Event archive '{member_name}' exceeds size limit.")
+
+            fd, ev_tmp_name = tempfile.mkstemp(prefix="epf_ws_imp_", suffix=".zip")
+            os.close(fd)
+            ev_tmp = Path(ev_tmp_name)
+            try:
+                with zf.open(info, "r") as src, ev_tmp.open("wb") as dst:
+                    while chunk := src.read(1024 * 1024):
+                        dst.write(chunk)
+                ev = import_event_bundle(
+                    db,
+                    ev_tmp,
+                    expected_model=expected_model,
+                    max_total_uncompressed_bytes=per_event_limit,
+                    slug_override=None,
+                    replace_existing=replace_existing,
+                )
+                imported.append(ev)
+            finally:
+                ev_tmp.unlink(missing_ok=True)
+
+    if not imported:
+        raise BundleValidationError("No events were imported from workspace bundle.")
+    return imported

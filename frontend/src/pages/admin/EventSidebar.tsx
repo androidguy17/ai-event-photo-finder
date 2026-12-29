@@ -1,5 +1,5 @@
 import React from "react";
-import { Loader2, Plus, Upload } from "lucide-react";
+import { Download, Loader2, Plus, Upload } from "lucide-react";
 import type { AdminEvent, BrowserSession, IndexJob } from "../../api";
 import { Button } from "../../components/ui/button";
 import { SessionsPanel } from "./SessionsPanel";
@@ -13,6 +13,8 @@ interface EventSidebarProps {
   onSelectEvent: (eventId: number) => void;
   onOpenCreate: () => void;
   onOpenImport: () => void;
+  onExportAll: () => void;
+  exportingAll?: boolean;
   onConnectSession: () => void;
   onRenewSession: (sessionId: number) => Promise<void>;
   onCopySession: (sessionId: number) => Promise<void>;
@@ -28,6 +30,8 @@ export const EventSidebar: React.FC<EventSidebarProps> = ({
   onSelectEvent,
   onOpenCreate,
   onOpenImport,
+  onExportAll,
+  exportingAll = false,
   onConnectSession,
   onRenewSession,
   onCopySession,
@@ -42,9 +46,26 @@ export const EventSidebar: React.FC<EventSidebarProps> = ({
           !bare && "rounded-2xl border border-stoneborder bg-surface p-4 shadow-card"
         )}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">Events</h2>
           <div className="flex items-center gap-1.5">
+            {events.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={exportingAll}
+                onClick={onExportAll}
+                title="Export all events (titles, covers & face indexes) into one file"
+              >
+                {exportingAll ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {exportingAll ? "Packing…" : "Export All"}
+              </Button>
+            )}
             <Button type="button" variant="outline" size="sm" onClick={onOpenImport}>
               <Upload className="h-3.5 w-3.5" />
               Import

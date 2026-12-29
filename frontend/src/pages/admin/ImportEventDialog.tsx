@@ -90,10 +90,10 @@ export const ImportEventDialog: React.FC<ImportEventDialogProps> = ({
     >
       <DialogContent className="max-w-lg flex flex-col p-0">
         <DialogHeader>
-          <DialogTitle>Import Indexed Event</DialogTitle>
+          <DialogTitle>Import Indexed Event(s)</DialogTitle>
           <DialogDescription>
-            Upload a cookie-free <code>.framefind.zip</code> bundle exported from your Mac to go live
-            without re-indexing on this server.
+            Upload a single <code>.framefind.zip</code> or a full <code>.framefind-all.zip</code>{" "}
+            (all events at once) exported from your Mac to go live without re-indexing.
           </DialogDescription>
         </DialogHeader>
 
@@ -108,7 +108,13 @@ export const ImportEventDialog: React.FC<ImportEventDialogProps> = ({
                 accept=".zip,application/zip"
                 required
                 className="sr-only"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                onChange={(e) => {
+                  const picked = e.target.files?.[0] || null;
+                  setFile(picked);
+                  if (picked && picked.name.toLowerCase().includes("framefind-all")) {
+                    setReplaceExisting(true);
+                  }
+                }}
               />
               <button
                 type="button"
@@ -129,10 +135,10 @@ export const ImportEventDialog: React.FC<ImportEventDialogProps> = ({
                   <>
                     <Upload className="h-5 w-5 text-muted" />
                     <span className="text-sm font-medium text-ink">
-                      Choose a .framefind.zip bundle
+                      Choose a .framefind.zip or .framefind-all.zip
                     </span>
                     <span className="text-xs text-muted">
-                      Contains thumbnails, face vectors &amp; links (no login cookies)
+                      Titles, covers, thumbnails &amp; face vectors (cookie-free, chunked upload)
                     </span>
                   </>
                 )}

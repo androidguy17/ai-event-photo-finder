@@ -8,6 +8,7 @@ import {
   adminDeleteEvent,
   adminDeleteEventCover,
   adminDeleteSession,
+  adminExportAllEventsBundle,
   adminExportEventBundle,
   adminExportSession,
   adminGetMsalAuthUrl,
@@ -68,6 +69,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [credentialsDialogOpen, setCredentialsDialogOpen] = useState(false);
   const [exportingBundle, setExportingBundle] = useState(false);
+  const [exportingAll, setExportingAll] = useState(false);
 
   // Per-event indexing controls
   const [sourceUrlInput, setSourceUrlInput] = useState("");
@@ -501,6 +503,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
     }
   };
 
+  const handleExportAllBundles = async () => {
+    if (exportingAll || events.length === 0) return;
+    setExportingAll(true);
+    const toastId = toast.loading(`Packing all ${events.length} events into one archive...`);
+    try {
+      const filename = await adminExportAllEventsBundle();
+      toast.success(`Exported ${filename} (${events.length} events, cookie-free).`, {
+        id: toastId,
+      });
+    } catch (err: any) {
+      toast.error(err.message || "Could not export all events.", { id: toastId });
+    } finally {
+      setExportingAll(false);
+    }
+  };
+
   const handleImportEvent = async (payload: {
     file: File;
     slugOverride: string;
@@ -513,12 +531,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
     }) => void;
   }) => {
     try {
-      const imported = await adminImportEventBundle(payload);
+      const result = await adminImportEventBundle(payload);
       await refreshData();
-      setSelectedEventId(imported.id);
-      toast.success(
-        `Imported "/e/${imported.slug}" (${imported.photo_count} photos, ${imported.face_count} faces).`
-      );
+      setSelectedEventId(result.event.id);
+      if (result.imported_count > 1) {
+        const totalPhotos = result.events.reduce((s, e) => s + (e.photo_count || 0), 0);
+        const totalFaces = result.events.reduce((s, e) => s + (e.face_count || 0), 0);
+        toast.success(
+          `Imported ${result.imported_count} events (${totalPhotos.toLocaleString()} photos, ${totalFaces.toLocaleString()} faces)!`
+        );
+      } else {
+        toast.success(
+          `Imported "/e/${result.event.slug}" (${result.event.photo_count} photos, ${result.event.face_count} faces).`
+        );
+      }
     } catch (err: any) {
       toast.error(err.message || "Could not import event bundle.");
       throw err;
@@ -642,6 +668,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
                   setMobileDrawerOpen(false);
                   setImportDialogOpen(true);
                 }}
+                onExportAll={() => {
+                  setMobileDrawerOpen(false);
+                  void handleExportAllBundles();
+                }}
+                exportingAll={exportingAll}
                 onConnectSession={() => {
                   setMobileDrawerOpen(false);
                   setBrowserModalOpen(true);
@@ -675,6 +706,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
               onSelectEvent={setSelectedEventId}
               onOpenCreate={() => setCreateDialogOpen(true)}
               onOpenImport={() => setImportDialogOpen(true)}
+              onExportAll={() => void handleExportAllBundles()}
+              exportingAll={exportingAll}
               onConnectSession={() => setBrowserModalOpen(true)}
               onRenewSession={handleRenewSession}
               onCopySession={handleCopySession}

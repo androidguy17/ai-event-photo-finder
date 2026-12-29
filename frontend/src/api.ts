@@ -35,6 +35,7 @@ export interface PublicEvent {
   event_date: string;
   emoji?: string;
   cover_url?: string;
+  folder_url?: string;
   photo_count: number;
   face_count: number;
   default_threshold?: number;

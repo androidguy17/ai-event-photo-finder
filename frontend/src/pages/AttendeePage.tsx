@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Download,
   ExternalLink,
+  FolderOpen,
   ImagePlus,
   Images,
   Loader2,
@@ -455,6 +456,20 @@ export const AttendeePage: React.FC<AttendeePageProps> = ({ slug, onNavigate }) 
               <p className="mt-0.5 text-xs font-semibold text-ink/75">
                 {event.description || "Upload a quick selfie to pull every photo you're in."}
               </p>
+              {event.folder_url && (
+                <div className="mt-2.5">
+                  <a
+                    href={event.folder_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full border-[1.75px] border-ink bg-surface px-3.5 py-1.5 font-display text-xs font-extrabold text-ink shadow-[2px_2px_0_#18181B] transition hover:bg-paper active:translate-x-[1px] active:translate-y-[1px]"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 text-[#2563EB]" />
+                    <span>Show All Photos</span>
+                    <ExternalLink className="h-3 w-3 opacity-75" />
+                  </a>
+                </div>
+              )}
             </div>
 
             <div className="aspect-[2.35/1] w-full overflow-hidden border-b-[2px] border-ink bg-cream">

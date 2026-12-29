@@ -381,6 +381,13 @@ def create_app(
         event = db.get_event_by_slug(slug)
         if event is None:
             raise HTTPException(status_code=404, detail="Event not found.")
+        raw_folder_url = str((event.get("source_config") or {}).get("folder_url") or "").strip()
+        parsed_folder = urlparse(raw_folder_url)
+        safe_folder_url = (
+            raw_folder_url
+            if parsed_folder.scheme in {"http", "https"} and parsed_folder.netloc
+            else ""
+        )
         return {
             "slug": event["slug"],
             "title": event["title"],
@@ -388,6 +395,7 @@ def create_app(
             "event_date": event["event_date"],
             "emoji": event.get("emoji", ""),
             "cover_url": event.get("cover_url", ""),
+            "folder_url": safe_folder_url,
             "photo_count": event["photo_count"],
             "face_count": event["face_count"],
             "default_threshold": app_cfg.default_match_threshold,

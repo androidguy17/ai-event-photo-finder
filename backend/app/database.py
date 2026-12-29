@@ -8,7 +8,7 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -138,6 +138,16 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value_enc TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS site_analytics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type TEXT NOT NULL,
+    visitor_hash TEXT NOT NULL DEFAULT '',
+    device_type TEXT NOT NULL DEFAULT 'unknown',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_site_analytics_time ON site_analytics(created_at);
 """
 
 
@@ -844,6 +854,196 @@ class Database:
             "top_photos": top_photos,
             "saved_selfies_count": saved_selfies_count,
             "recent_selfies": recent_selfies,
+        }
+
+    def record_site_analytics(
+        self,
+        *,
+        event_type: str = "home_view",
+        visitor_hash: str = "",
+        device_type: str = "unknown",
+    ) -> None:
+        now = utc_now_iso()
+        with self._lock, self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO site_analytics (event_type, visitor_hash, device_type, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (event_type, visitor_hash, device_type, now),
+            )
+
+    def get_global_analytics(self, days: int = 14) -> dict[str, Any]:
+        days = max(1, min(int(days), 90))
+        today = datetime.now(timezone.utc).date()
+        date_keys = [(today - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
+        cutoff = f"{date_keys[0]}T00:00:00"
+
+        with self.connect() as conn:
+            site_row = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN event_type = 'home_view' THEN 1 ELSE 0 END) AS home_visits
+                FROM site_analytics
+                """
+            ).fetchone()
+
+            ev_summary = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS album_visits,
+                    SUM(CASE WHEN event_type = 'search' THEN 1 ELSE 0 END) AS total_searches,
+                    SUM(CASE WHEN event_type IN ('photo_download', 'zip_download', 'gallery_save') THEN 1 ELSE 0 END) AS total_downloads,
+                    SUM(CASE WHEN event_type = 'gallery_save' THEN 1 ELSE 0 END) AS gallery_saves,
+                    SUM(CASE WHEN event_type = 'zip_download' THEN 1 ELSE 0 END) AS zip_downloads,
+                    SUM(CASE WHEN event_type = 'photo_download' THEN 1 ELSE 0 END) AS full_res_downloads
+                FROM analytics_events
+                """
+            ).fetchone()
+
+            uniq_row = conn.execute(
+                """
+                SELECT COUNT(DISTINCT vh) AS cnt FROM (
+                    SELECT visitor_hash AS vh FROM analytics_events WHERE visitor_hash != ''
+                    UNION
+                    SELECT visitor_hash AS vh FROM site_analytics WHERE visitor_hash != ''
+                )
+                """
+            ).fetchone()
+
+            device_rows = conn.execute(
+                """
+                SELECT device_type, COUNT(*) AS cnt FROM (
+                    SELECT device_type FROM analytics_events WHERE event_type IN ('page_view', 'search')
+                    UNION ALL
+                    SELECT device_type FROM site_analytics WHERE event_type = 'home_view'
+                )
+                GROUP BY device_type
+                """
+            ).fetchall()
+
+            album_rows = conn.execute(
+                """
+                SELECT
+                    e.id,
+                    e.slug,
+                    e.title,
+                    e.emoji,
+                    COALESCE(p.photo_count, 0) AS photo_count,
+                    COALESCE(f.face_count, 0) AS face_count,
+                    COALESCE(a.visits, 0) AS visits,
+                    COALESCE(a.unique_visitors, 0) AS unique_visitors,
+                    COALESCE(a.searches, 0) AS searches,
+                    COALESCE(a.downloads, 0) AS downloads
+                FROM events e
+                LEFT JOIN (
+                    SELECT event_id, SUM(CASE WHEN status = 'indexed' THEN 1 ELSE 0 END) AS photo_count
+                    FROM photos GROUP BY event_id
+                ) p ON p.event_id = e.id
+                LEFT JOIN (
+                    SELECT event_id, COUNT(*) AS face_count
+                    FROM faces GROUP BY event_id
+                ) f ON f.event_id = e.id
+                LEFT JOIN (
+                    SELECT
+                        event_id,
+                        SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS visits,
+                        COUNT(DISTINCT CASE WHEN visitor_hash != '' THEN visitor_hash END) AS unique_visitors,
+                        SUM(CASE WHEN event_type = 'search' THEN 1 ELSE 0 END) AS searches,
+                        SUM(CASE WHEN event_type IN ('photo_download', 'zip_download', 'gallery_save') THEN 1 ELSE 0 END) AS downloads
+                    FROM analytics_events
+                    GROUP BY event_id
+                ) a ON a.event_id = e.id
+                ORDER BY visits DESC, searches DESC, downloads DESC, e.created_at DESC
+                """
+            ).fetchall()
+
+            daily_ev_rows = conn.execute(
+                """
+                SELECT substr(created_at, 1, 10) AS day,
+                       SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS album_visits,
+                       SUM(CASE WHEN event_type = 'search' THEN 1 ELSE 0 END) AS searches,
+                       SUM(CASE WHEN event_type IN ('photo_download', 'zip_download', 'gallery_save') THEN 1 ELSE 0 END) AS downloads
+                FROM analytics_events
+                WHERE created_at >= ?
+                GROUP BY day
+                """,
+                (cutoff,),
+            ).fetchall()
+
+            daily_home_rows = conn.execute(
+                """
+                SELECT substr(created_at, 1, 10) AS day,
+                       SUM(CASE WHEN event_type = 'home_view' THEN 1 ELSE 0 END) AS home_visits
+                FROM site_analytics
+                WHERE created_at >= ?
+                GROUP BY day
+                """,
+                (cutoff,),
+            ).fetchall()
+
+        home_visits = int(site_row["home_visits"] or 0) if site_row else 0
+        album_visits = int(ev_summary["album_visits"] or 0) if ev_summary else 0
+        total_visits = home_visits + album_visits
+        unique_visitors = int(uniq_row["cnt"] or 0) if uniq_row else 0
+        total_searches = int(ev_summary["total_searches"] or 0) if ev_summary else 0
+        total_downloads = int(ev_summary["total_downloads"] or 0) if ev_summary else 0
+
+        device_breakdown = {"mobile": 0, "tablet": 0, "desktop": 0, "unknown": 0}
+        for r in device_rows:
+            k = r["device_type"] if r["device_type"] in device_breakdown else "unknown"
+            device_breakdown[k] += int(r["cnt"] or 0)
+
+        albums = [
+            {
+                "id": int(r["id"]),
+                "slug": r["slug"],
+                "title": r["title"],
+                "emoji": r["emoji"] or "",
+                "photo_count": int(r["photo_count"] or 0),
+                "face_count": int(r["face_count"] or 0),
+                "visits": int(r["visits"] or 0),
+                "unique_visitors": int(r["unique_visitors"] or 0),
+                "searches": int(r["searches"] or 0),
+                "downloads": int(r["downloads"] or 0),
+            }
+            for r in album_rows
+        ]
+        most_clicked_album = albums[0] if albums else None
+
+        ev_day_map = {r["day"]: r for r in daily_ev_rows}
+        home_day_map = {r["day"]: int(r["home_visits"] or 0) for r in daily_home_rows}
+        daily_series = []
+        for d in date_keys:
+            er = ev_day_map.get(d)
+            hv = home_day_map.get(d, 0)
+            av = int(er["album_visits"] or 0) if er else 0
+            daily_series.append(
+                {
+                    "date": d,
+                    "visits": hv + av,
+                    "home_visits": hv,
+                    "album_visits": av,
+                    "searches": int(er["searches"] or 0) if er else 0,
+                    "downloads": int(er["downloads"] or 0) if er else 0,
+                }
+            )
+
+        return {
+            "days": days,
+            "total_visits": total_visits,
+            "home_visits": home_visits,
+            "album_visits": album_visits,
+            "unique_visitors": unique_visitors,
+            "total_searches": total_searches,
+            "total_downloads": total_downloads,
+            "total_events": len(albums),
+            "total_photos": sum(a["photo_count"] for a in albums),
+            "total_faces": sum(a["face_count"] for a in albums),
+            "device_breakdown": device_breakdown,
+            "most_clicked_album": most_clicked_album,
+            "albums": albums,
+            "daily_series": daily_series,
         }
 
     def list_event_photos(

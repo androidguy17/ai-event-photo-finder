@@ -295,6 +295,17 @@ export interface SaveToGalleryResult {
   cancelled?: boolean;
 }
 
+export function trackHomeVisit(): void {
+  try {
+    void fetch("/api/track/home", {
+      method: "POST",
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // Analytics must never interrupt UX
+  }
+}
+
 export function trackEventAction(
   slug: string,
   payload: {
@@ -661,6 +672,56 @@ export async function adminClearEventIndex(eventId: number): Promise<void> {
   await handleJson(
     await fetch(`/api/admin/events/${eventId}/clear-index`, {
       method: "POST",
+      credentials: "include",
+    })
+  );
+}
+
+export interface AlbumAnalyticsRow {
+  id: number;
+  slug: string;
+  title: string;
+  emoji: string;
+  photo_count: number;
+  face_count: number;
+  visits: number;
+  unique_visitors: number;
+  searches: number;
+  downloads: number;
+}
+
+export interface GlobalAnalytics {
+  days: number;
+  total_visits: number;
+  home_visits: number;
+  album_visits: number;
+  unique_visitors: number;
+  total_searches: number;
+  total_downloads: number;
+  total_events: number;
+  total_photos: number;
+  total_faces: number;
+  device_breakdown: {
+    mobile: number;
+    tablet: number;
+    desktop: number;
+    unknown: number;
+  };
+  most_clicked_album: AlbumAnalyticsRow | null;
+  albums: AlbumAnalyticsRow[];
+  daily_series: Array<{
+    date: string;
+    visits: number;
+    home_visits: number;
+    album_visits: number;
+    searches: number;
+    downloads: number;
+  }>;
+}
+
+export async function adminGetGlobalAnalytics(days = 14): Promise<GlobalAnalytics> {
+  return handleJson<GlobalAnalytics>(
+    await fetch(`/api/admin/analytics/overview?days=${days}`, {
       credentials: "include",
     })
   );

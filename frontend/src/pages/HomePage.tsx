@@ -4,6 +4,7 @@ import { ArrowRight, Calendar, Camera, Lock, ShieldCheck, Sparkles } from "lucid
 import {
   fetchEventHighlights,
   fetchPublicEvents,
+  trackHomeVisit,
   type HighlightPhoto,
   type PublicEvent,
 } from "../api";
@@ -40,6 +41,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
 
   useEffect(() => {
     document.title = "youFinder — BITSoM Event Photo Finder";
+    trackHomeVisit();
     Promise.all([
       fetchPublicEvents().catch(() => [] as PublicEvent[]),
       fetchEventHighlights(12).catch(() => [] as HighlightPhoto[]),

@@ -269,3 +269,40 @@ def test_sharepoint_shared_url_normalization():
     norm = _normalize_sharepoint_probe_url(origin, shared_url)
     assert norm.startswith("https://bitsom-my.sharepoint.com/personal/photography_club_bitsom_edu_in/_layouts/15/onedrive.aspx?")
     assert "share=cgpygS6E_test" in norm
+
+
+def test_global_admin_analytics_overview(tmp_path: Path):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from tests.conftest import FakeFaceEngine
+
+    cfg = Settings(
+        data_dir=tmp_path / "analytics_data",
+        frontend_dist=tmp_path / "no_dist",
+        admin_password="pw",
+        session_secret="sec",
+    )
+    app = create_app(cfg=cfg, face_engine=FakeFaceEngine())
+    db = app.state.db
+    ev1 = db.create_event(slug="filmy", title="Filmy Shaam", emoji="🎬")
+    ev2 = db.create_event(slug="open-mic", title="Open Mic", emoji="🎤")
+
+    with TestClient(app) as client:
+        assert client.post("/api/track/home").status_code == 200
+        assert client.post("/api/track/home").status_code == 200
+        assert client.post(f"/api/events/{ev1['slug']}/track", json={"event_type": "page_view"}).status_code == 200
+        assert client.post(f"/api/events/{ev2['slug']}/track", json={"event_type": "page_view"}).status_code == 200
+        assert client.post(f"/api/events/{ev2['slug']}/track", json={"event_type": "page_view"}).status_code == 200
+        assert client.post(f"/api/events/{ev2['slug']}/track", json={"event_type": "gallery_save", "photo_count": 3}).status_code == 200
+
+        assert client.get("/api/admin/analytics/overview").status_code == 401
+        assert client.post("/api/admin/login", json={"password": "pw"}).status_code == 200
+        ov = client.get("/api/admin/analytics/overview")
+        assert ov.status_code == 200
+        body = ov.json()
+        assert body["home_visits"] == 2
+        assert body["album_visits"] == 3
+        assert body["total_visits"] == 5
+        assert body["total_downloads"] == 1
+        assert body["most_clicked_album"]["slug"] == "open-mic"
+        assert body["most_clicked_album"]["visits"] == 2

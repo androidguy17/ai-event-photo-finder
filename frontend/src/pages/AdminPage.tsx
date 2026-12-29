@@ -48,6 +48,7 @@ import { CredentialsDialog } from "./admin/CredentialsDialog";
 import { EventSidebar } from "./admin/EventSidebar";
 import { EventWorkspace } from "./admin/EventWorkspace";
 import { ImportEventDialog } from "./admin/ImportEventDialog";
+import { OverviewAnalyticsBar } from "./admin/OverviewAnalyticsBar";
 
 interface AdminPageProps {
   onNavigate: (to: string) => void;
@@ -626,6 +627,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate }) => {
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-5 pb-12 space-y-5">
+        {/* Site-Wide Visits, Most Clicked Album & Basic Analytics */}
+        <OverviewAnalyticsBar
+          onSelectEvent={(id) => setSelectedEventId(id)}
+          refreshSignal={events.length}
+        />
+
         {/* Mobile (<lg) Event Switcher Bar powered by Vaul Drawer */}
         <div className="flex items-center gap-2 lg:hidden">
           <Drawer open={mobileDrawerOpen} onOpenChange={setMobileDrawerOpen}>

@@ -441,6 +441,17 @@ def create_app(
         finally:
             await file.close()
 
+    @app.post("/api/track/home")
+    async def track_home_visit(request: Request) -> dict[str, Any]:
+        visitor_hash, device_type = _extract_visitor_info(request, app_cfg.session_secret)
+        db.record_site_analytics(
+            event_type="home_view",
+            visitor_hash=visitor_hash,
+            device_type=device_type,
+        )
+        _schedule_gcs_sync()
+        return {"ok": True}
+
     @app.post("/api/events/{slug}/track")
     async def track_event_analytics(
         slug: str,
@@ -787,6 +798,12 @@ def create_app(
             "photos": db.list_event_photos(event_id, limit=limit, offset=offset),
             "event_slug": event["slug"],
         }
+
+    @app.get("/api/admin/analytics/overview", dependencies=[Depends(require_admin)])
+    async def admin_analytics_overview(
+        days: int = Query(default=14, ge=1, le=90),
+    ) -> dict[str, Any]:
+        return db.get_global_analytics(days=days)
 
     @app.get("/api/admin/events/{event_id}/analytics", dependencies=[Depends(require_admin)])
     async def admin_event_analytics(
